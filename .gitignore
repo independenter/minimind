@@ -4,3 +4,10 @@ __pycache__/
 out
 website/
 docs-minimind/
+
+.qoder
+dataset
+Learn.md
+checkpoints
+.idea
+.zcode
