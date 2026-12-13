@@ -373,29 +373,47 @@ python3 test_api.py                   # API 冒烟
 
 #### 6.7.3 llama.cpp（本机已有运行时）
 
-本机 `/opt/llama/bin/` 有 `llama-cli` / `llama-server` / `llama-quantize`；`github_project/llama.cpp/` 只有 `build_llama.sh`，**没找到 `convert_hf_to_gguf.py`**，转换脚本需另取（官方 llama.cpp 源码），并按仓库 README 在 `get_vocab_base_pre()` 末尾打补丁：
+本机 `/opt/llama/bin/` 有 `llama-cli` / `llama-server` / `llama-quantize`；`github_project/llama.cpp/` 只有 `build_llama.sh`。**实际可用的转换脚本在另一份源码里**：`/home_hdd/donghui/projects/github/llama.cpp/convert_hf_to_gguf.py`。
+
+你的 `minimind-3/config.json` 是 `Qwen3ForCausalLM` + `vocab_size=6400`，转换器认识 Qwen3 架构，但不认识 MiniMind 的 BPE 预分词，需要先在本机 `llama.cpp/conversion/base.py:1686` 打一个**限定条件**的补丁（不要无条件替换所有 `res is None`，否则会污染其他模型）：
 
 ```python
-if res is None:
-    res = "qwen2"   # MiniMind tokenizer 临时复用 qwen2 的 pre-tokenizer
+if res is None and self.hf_arch == "Qwen3ForCausalLM" and self.hparams.get("vocab_size") == 6400:
+    # MiniMind-3 6400-token BPE: reuse the Qwen2 pre-tokenizer (see MiniMind README).
+    res = "qwen2"
 ```
 
+实测命令（GGUF 输出到已忽略的 `out/`，不会污染 git）：
+
 ```bash
-# 在 llama.cpp 源码目录执行，GGUF 生成在模型目录下
-python convert_hf_to_gguf.py /path/to/minimind-3
+cd /home_hdd/donghui/projects/github/llama.cpp
+
+# 先 dry-run 验证，不写文件
+/home_hdd/donghui/projects/github/minimind/.venv/bin/python convert_hf_to_gguf.py \
+  /home_hdd/donghui/projects/github/minimind/minimind-3 \
+  --outtype f16 --dry-run
+
+# 正式转换
+/home_hdd/donghui/projects/github/minimind/.venv/bin/python convert_hf_to_gguf.py \
+  /home_hdd/donghui/projects/github/minimind/minimind-3 \
+  --outtype f16 \
+  --outfile /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-F16.gguf
 
 # 可选量化
-/opt/llama/bin/llama-quantize /path/to/minimind-3/xxx.gguf /path/to/minimind-3/xxx.q8.gguf Q8_0
+/opt/llama/bin/llama-quantize \
+  /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-F16.gguf \
+  /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-Q8_0.gguf Q8_0
 
 # 命令行聊天
-/opt/llama/bin/llama-cli -m /path/to/minimind-3/xxx.gguf
+/opt/llama/bin/llama-cli -m /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-F16.gguf
 
 # OpenAI 兼容服务（参数沿用本机 vllm/run.py 的调度格式）
-/opt/llama/bin/llama-server -m /path/to/minimind-3/xxx.gguf \
+/opt/llama/bin/llama-server \
+  -m /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-F16.gguf \
   --host 0.0.0.0 --port 8998 -c 8192 -ngl 99 --no-mmap
 ```
 
-> chat template 由 GGUF 元数据携带；若输出不按 `<|im_start|>` 模板走，回头检查转换时 tokenizer / `chat_template` 是否写全。
+> chat template 由 GGUF 元数据携带；若输出不按 `<|im_start|>` 模板走，回头检查转换时 tokenizer / `chat_template` 是否写全。这个补丁保存在本机 `llama.cpp` 仓库里，更新 llama.cpp 后可能需要重打。
 
 #### 6.7.4 Ollama（服务已装，v0.40.16）
 
@@ -405,35 +423,54 @@ python convert_hf_to_gguf.py /path/to/minimind-3
 ollama run jingyaogong/minimind-3
 ```
 
-加载自己转出的 GGUF：在模型目录新建 `minimind.modelfile`：
+**但 `ollama run` 只接受模型名，不接受本地目录**：`ollama run ./minimind-3` 会报 `Error: invalid model name`。本地模型必须先 `ollama create` 注册成一个名字，再 `run` 这个名字。
+
+本机还有第二个坑：`ollama create ... FROM .`（Safetensors 目录导入）会走 MLX 引擎，而本机是 **Linux x86_64 + Ollama 0.40.16**，`/usr/local/lib/ollama` 只有 `MLX_LICENSE` 而没有 MLX 动态库，于是报：
 
 ```text
-FROM /path/to/minimind-3/xxx.gguf
-SYSTEM "你的名字叫MiniMind，你是一个乐于助人、知识渊博的AI助手。"
-TEMPLATE """..."""          # 完整模板直接抄 README.md:1799-1854，别自己简化
-PARAMETER stop "<|im_start|>"
-PARAMETER stop "<|im_end|>"
-PARAMETER temperature 0.9
-PARAMETER top_p 0.9
-PARAMETER num_ctx 8192
+importing safetensors model
+Error: MLX runtime is not available: failed to load MLX dynamic library
+```
+
+所以本机走 **GGUF → Modelfile → create** 的路线。GGUF 已由 6.7.3 的命令生成在 `out/minimind-64M-3-F16.gguf`；Modelfile 只需一行 `FROM`，chat template 会随 GGUF 元数据带入：
+
+```text
+# scripts/minimind-3/Modelfile
+FROM /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-F16.gguf
 ```
 
 ```bash
-ollama create -f minimind.modelfile minimind-local
-ollama run minimind-local
+cd /home_hdd/donghui/projects/github/minimind/scripts
+ollama create minimind-local -f minimind-3/Modelfile
+ollama list                       # 应出现 minimind-local:latest
+ollama run minimind-local "你好，你是谁？"
 
 # Ollama 也暴露 OpenAI 兼容接口（默认端口 11434）
 curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"minimind-local","messages":[{"role":"user","content":"你有什么特长？"}]}'
 ```
 
-> `ollama list` 已能看到 qwen3 / deepseek 等模型，说明服务在跑；MiniMind 要先 `ollama create` 或拉官方 tag 才会出现在列表里。Modelfile 的 `TEMPLATE` 必须和训练时的 `chat_template` 一致，否则标记对不上，回答会乱。
+> `ollama list` 已能看到 qwen3 / deepseek 等模型，说明服务在跑；MiniMind 要先 `ollama create` 或拉官方 tag 才会出现在列表里。若要自定义 system/template，再加 `SYSTEM` / `TEMPLATE`、`PARAMETER`，模板要与训练时的 `chat_template` 一致，否则标记对不上，回答会乱。
 
 #### 6.7.5 怎么选
 
 - 只想快速验证：`eval_llm.py` 或 `ollama run jingyaogong/minimind-3`。
 - 要给 WebUI / Dify 提供 OpenAI API：vLLM（`--model-impl transformers`）或 `llama-server`。
 - 要低显存 / CPU 离线跑：GGUF + llama.cpp 或 Ollama。
+
+#### 6.7.6 本机已完成记录（2026-12-13）
+
+这一条是把上面流程在本机真实跑通后的留档：
+
+| 项目 | 结果 |
+| --- | --- |
+| 本机转换器 | `/home_hdd/donghui/projects/github/llama.cpp/convert_hf_to_gguf.py`，已按 6.7.3 打 MiniMind tokenizer 补丁（4 行，仓库内未提交） |
+| GGUF | `out/minimind-64M-3-F16.gguf`，约 123 MB；`out/` 已被 `.gitignore` 忽略 |
+| Modelfile | `scripts/minimind-3/Modelfile`，内容仅 `FROM /home_hdd/donghui/projects/github/minimind/out/minimind-64M-3-F16.gguf` |
+| Ollama 模型 | `ollama create minimind-local -f minimind-3/Modelfile` 成功；`ollama list` 显示 `minimind-local:latest`，128 MB |
+| 生成验证 | `ollama run minimind-local "你好，你是谁？"` 正常输出「我是minimind…」 |
+
+> 注意：`minimind-3/` 和 `scripts/minimind-3/` 是当前工作区的本地转换目录，已被 `.gitignore` 忽略；`llama.cpp` 的补丁在**另一个仓库**，更新 llama.cpp 后要重新打。若以后想换权重（如 `grpo_quick`），从 `convert_model.py` 重新生成 Transformers 目录，再重复 6.7.3 → 6.7.4 即可。
 
 ### 6.8 traceback 里冒出 `torch/utils/_contextlib.py:121` 怎么办
 
@@ -969,6 +1006,7 @@ modelscope download --model Shanghai_AI_Laboratory/internlm2-1_8b-reward \
 | 第三方框架只说“能接住”，且误把 Ollama 归入 Transformers 格式 | 新增 6.7：按格式分层（Transformers / GGUF），给出 vLLM `--model-impl transformers`、本机 vllm wrapper 的限制、llama.cpp 转换补丁与 `/opt/llama/bin` 命令、Ollama Modelfile + `ollama create`；同时修正 6.5 的表述 |
 | traceback 里的 `torch/utils/_contextlib.py:121` 看不懂 | 新增 6.8 说明装饰器 + 上下文管理器这层包装、如何定位自己的代码；配套可运行 demo：`parts/python_decorator_context_demo.py` 与 `parts/eval_llm_generate_拆分学习.md` |
 | WebUI 报 `HFValidationError: ...: ''` 的原因没写清 | 第七节补齐错误链（无模型目录 → 占位项 `model_path=""` → 空 repo id）、`cp -r ../minimind-3 ./minimind-3` 前置命令；6.5 与踩坑表同步 |
+| Ollama 本地模型路线写成“Safetensors 目录直接导入” | 6.7.3–6.7.6 改为本机已验证的 GGUF 路线：修正转换器路径与 tokenizer 补丁、说明 `run` 只认模型名、Safetensors 导入会因缺 MLX 运行时失败，并记录 `minimind-local` 的创建与生成验证 |
 
 ---
 
