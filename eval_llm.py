@@ -21,6 +21,7 @@ def init_model(args):
         ))
         moe_suffix = '_moe' if args.use_moe else ''
         ckp = f'./{args.save_dir}/{args.weight}_{args.hidden_size}{moe_suffix}.pth'
+        print(f'Loading model from {ckp} ...')
         model.load_state_dict(torch.load(ckp, map_location=args.device), strict=True)
         if args.lora_weight != 'None':
             apply_lora(model, rank=args.lora_rank)
@@ -49,18 +50,32 @@ def main():
     parser.add_argument('--historys', default=0, type=int, help="携带历史对话轮数（需为偶数，0表示不携带历史）")
     parser.add_argument('--show_speed', default=1, type=int, help="显示decode速度（tokens/s）")
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu', type=str, help="运行设备")
+    parser.add_argument('--prompt_file', default=None, type=str, help="问题文件路径，每行一个问题（不传则使用内置 8 条测试问题）")
+    parser.add_argument('--max_prompts', default=None, type=int, help="最多跑前 N 条问题（仅[0]自动测试生效，None=全部）")
     args = parser.parse_args()
-    
-    prompts = [
-        '你有什么特长？',
-        '为什么天空是蓝色的',
-        '请用Python写一个计算斐波那契数列的函数',
-        '解释一下"光合作用"的基本过程',
-        '如果明天下雨，我应该如何出门',
-        '比较一下猫和狗作为宠物的优缺点',
-        '解释什么是机器学习',
-        '推荐一些中国的美食'
-    ]
+
+    if args.prompt_file:
+        with open(args.prompt_file, 'r', encoding='utf-8') as f:
+            prompts = [line.strip() for line in f if line.strip()]
+        if not prompts:
+            parser.error(f'未在 {args.prompt_file} 中读取到任何问题')
+    else:
+        prompts = [
+            '你有什么特长？',
+            '为什么天空是蓝色的',
+            '请用Python写一个计算斐波那契数列的函数',
+            '解释一下"光合作用"的基本过程',
+            '如果明天下雨，我应该如何出门',
+            '比较一下猫和狗作为宠物的优缺点',
+            '解释什么是机器学习',
+            '推荐一些中国的美食'
+        ]
+
+    if args.max_prompts is not None and args.max_prompts <= 0:
+        parser.error('--max_prompts 必须是正整数')
+
+    if args.max_prompts is not None:
+        prompts = prompts[:args.max_prompts]
     
     conversation = []
     model, tokenizer = init_model(args)
@@ -69,6 +84,9 @@ def main():
     
     prompt_iter = prompts if input_mode == 0 else iter(lambda: input('💬: '), '')
     for prompt in prompt_iter:
+        # 每条问题换一个随机种子：setup_seed 固定 Python/numpy/torch(CUDA) 的 RNG，
+        # 让下面的 torch.multinomial 采样可复现；随机数是为了不同问题得到不同回答。
+        # 想让同一问题每次输出一致，把这里改成 setup_seed(42)；temperature 不能设 0。
         setup_seed(random.randint(0, 31415926))
         if input_mode == 0: print(f'💬: {prompt}')
         conversation = conversation[-args.historys:] if args.historys else []
@@ -82,6 +100,9 @@ def main():
 
         print('🧠: ', end='')
         st = time.time()
+        # model.generate 确实存在：MiniMindForCausalLM 虽继承 GenerationMixin，
+        # 但在 model/model_minimind.py:262 覆盖了 generate —— 手写逐 token 前向 +
+        # top_k/top_p/multinomial 采样 + KV cache + streamer，所以这里走的是项目自己的实现。
         generated_ids = model.generate(
             inputs=inputs["input_ids"], attention_mask=inputs["attention_mask"],
             max_new_tokens=args.max_new_tokens, do_sample=True, streamer=streamer,
