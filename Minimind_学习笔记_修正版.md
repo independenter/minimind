@@ -316,8 +316,9 @@ PY
 
 ```bash
 cd scripts && python3 convert_model.py   # 硬编码 ../out/full_sft_768.pth → ../minimind-3/
+# web_demo 只扫描 scripts/ 自身的子目录，必须把转换结果复制进来
+cp -r ../minimind-3 ./minimind-3
 cd ..
-# web_demo 扫描 scripts/ 下含 .bin/.safetensors/.pt 的子目录，把 minimind-3 放进 scripts/ 即可
 python3 eval_llm.py --load_from ./minimind-3
 ```
 
@@ -450,14 +451,24 @@ curl http://127.0.0.1:11434/v1/chat/completions -H 'Content-Type: application/js
 ## 七、Web 交互（Streamlit）
 
 ```bash
-# 前置：python3 scripts/convert_model.py 生成 minimind-3/ 并放进 scripts/
+# 前置：先把 .pth 转成 Transformers 格式，并放到 scripts/ 下的子目录
 cd scripts
+python3 convert_model.py            # ../out/full_sft_768.pth → ../minimind-3/
+cp -r ../minimind-3 ./minimind-3    # web_demo 只扫描 scripts/ 自己的子目录
 streamlit run web_demo.py
 ```
 
 启动后在浏览器打开对话界面，支持多轮、流式、思考过程与工具调用展示。
 
 > 修正：原笔记写「自动扫描 scripts/ 下含权重的子目录」——更准确的说法是**扫描含 `.bin` / `.safetensors` / `.pt` / `model.safetensors.index.json` 的子目录**，且用 `AutoModelForCausalLM.from_pretrained` 加载，所以必须是转换后的 Transformers 格式，直接把 `out/*.pth` 放进去不会被识别。
+
+**实测报错：`HFValidationError: Repo id ...: ''`**（不是网络问题，也不是权重损坏）：
+
+- `scripts/web_demo.py:244-253` 只扫 `scripts/` 的子目录；找不到任何含权重文件的目录时，会放入占位项 `{"No models found": ["", "No models"]}`。
+- `scripts/web_demo.py:257` 从占位项取出 `model_path = ""`。
+- `scripts/web_demo.py:204` 把这个空字符串传给 `AutoModelForCausalLM.from_pretrained("")`，HuggingFace 把 `""` 当成非法 repo id，于是报 `HFValidationError: Repo id must use alphanumeric chars ...: ''`。
+
+判断方法：侧栏 `Model` 显示 `No models found` 就是命中了占位分支；执行上面的 `convert_model.py` + `cp -r` 后应显示 `minimind-3`，错误随之消失。换其他权重（如 `grpo_quick`）同理：改 `scripts/convert_model.py:129-134` 的 `torch_path` / `transformers_path`，重新转换并复制到 `scripts/` 下。
 
 ---
 
@@ -931,7 +942,7 @@ modelscope download --model Shanghai_AI_Laboratory/internlm2-1_8b-reward \
 | **断点续训** | `--from_resume 1`，由 `lm_checkpoint()` 存取 optimizer / scaler / scheduler / epoch / step；GPU 数变化时会自动换算 step |
 | **显存不够** | 优先调小 `--batch_size` 并同步调大 `--accumulation_steps`，再考虑 `--max_seq_len` |
 | **RL 阶段额外依赖** | `train_ppo.py` / `train_grpo.py` / `train_agent.py` 默认 `--reward_model_path ../../internlm2-1_8b-reward`，需自行下载：在 `trainer/` 下执行 `modelscope download --model Shanghai_AI_Laboratory/internlm2-1_8b-reward --local_dir ../../internlm2-1_8b-reward`；目录缺失会报 `HFValidationError` |
-| **WebUI 不认 `.pth`** | `web_demo.py` 用 `AutoModelForCausalLM.from_pretrained`，必须先 `convert_model.py` 转成 Transformers 目录 |
+| **WebUI 不认 `.pth`** | `web_demo.py` 用 `AutoModelForCausalLM.from_pretrained`，必须先 `convert_model.py` 转成 Transformers 目录，再 `cp -r ../minimind-3 ./minimind-3` 放进 `scripts/`；否则侧栏显示 `No models found`，`model_path=""` 触发 `HFValidationError: ...: ''` |
 | **每次答案都不一样** | 设计如此（随机 seed + `do_sample=True`）。`--temperature 0.01` 只能接近确定，不能设 0 |
 | **生成刷屏不收尾** | `max_new_tokens` 默认 8192；pretrain 权重尤其容易不停，压到 128–256 |
 
@@ -957,6 +968,7 @@ modelscope download --model Shanghai_AI_Laboratory/internlm2-1_8b-reward \
 | 快速验证只列 ③–⑧、MoE 只提结论 | 补齐 ① pretrain / ② full_sft 的 quick 命令（用 `*_quick` 不覆盖原版权重），新增「MoE 参数命令」小节：MoE 预训练 / SFT、`--student_use_moe` + `--teacher_use_moe` 真蒸馏、`eval_llm.py --use_moe 1` 评测 |
 | 第三方框架只说“能接住”，且误把 Ollama 归入 Transformers 格式 | 新增 6.7：按格式分层（Transformers / GGUF），给出 vLLM `--model-impl transformers`、本机 vllm wrapper 的限制、llama.cpp 转换补丁与 `/opt/llama/bin` 命令、Ollama Modelfile + `ollama create`；同时修正 6.5 的表述 |
 | traceback 里的 `torch/utils/_contextlib.py:121` 看不懂 | 新增 6.8 说明装饰器 + 上下文管理器这层包装、如何定位自己的代码；配套可运行 demo：`parts/python_decorator_context_demo.py` 与 `parts/eval_llm_generate_拆分学习.md` |
+| WebUI 报 `HFValidationError: ...: ''` 的原因没写清 | 第七节补齐错误链（无模型目录 → 占位项 `model_path=""` → 空 repo id）、`cp -r ../minimind-3 ./minimind-3` 前置命令；6.5 与踩坑表同步 |
 
 ---
 
