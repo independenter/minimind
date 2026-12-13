@@ -14,3 +14,6 @@ checkpoints
 
 scripts/minimind-3
 minimind-3
+
+# 本地垂直领域原始数据（体积较大，不入库）
+crypto/

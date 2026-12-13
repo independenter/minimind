@@ -413,6 +413,66 @@ cd /home_hdd/donghui/projects/github/llama.cpp
   --host 0.0.0.0 --port 8998 -c 8192 -ngl 99 --no-mmap
 ```
 
+##### yixiu（`full_sft_gmt` → GGUF）
+
+`out/full_sft_gmt_768.pth` 是国密 GMT 语料继续 SFT 后的权重；下面把它转成名为 `yixiu` 的 GGUF。别名只体现在输出文件名，模型结构仍是 64M Dense MiniMind-3，复用 6.7.3 的 tokenizer 补丁。中间 Transformers 目录放在 `out/yixiu-64M`，`out/` 已被忽略。
+
+1. `.pth` → Transformers（不改 `scripts/convert_model.py`，从 `scripts/` 下执行）：
+
+```bash
+cd /home_hdd/donghui/projects/github/minimind/scripts
+../.venv/bin/python - <<'PY'
+import convert_model
+from model.model_minimind import MiniMindConfig
+
+convert_model.lm_config = MiniMindConfig(
+    hidden_size=768, num_hidden_layers=8, max_seq_len=8192, use_moe=False
+)
+convert_model.convert_torch2transformers(
+    "../out/full_sft_gmt_768.pth",
+    "../out/yixiu-64M",
+)
+PY
+cd ..
+```
+
+2. Transformers → GGUF：
+
+```bash
+cd /home_hdd/donghui/projects/github/llama.cpp
+
+# 先 dry-run 验证，不写文件
+/home_hdd/donghui/projects/github/minimind/.venv/bin/python convert_hf_to_gguf.py \
+  /home_hdd/donghui/projects/github/minimind/out/yixiu-64M \
+  --outtype f16 --dry-run
+
+# 正式转换，输出 out/yixiu-64M-F16.gguf
+/home_hdd/donghui/projects/github/minimind/.venv/bin/python convert_hf_to_gguf.py \
+  /home_hdd/donghui/projects/github/minimind/out/yixiu-64M \
+  --outtype f16 \
+  --outfile /home_hdd/donghui/projects/github/minimind/out/yixiu-64M-F16.gguf
+```
+
+3. `llama-cli` 启动（本机若报 `libllama-cli-impl.so` 找不到，先加 `LD_LIBRARY_PATH`）：
+
+```bash
+export LD_LIBRARY_PATH=/opt/llama/lib:${LD_LIBRARY_PATH:-}
+
+# 交互式聊天
+/opt/llama/bin/llama-cli \
+  -m /home_hdd/donghui/projects/github/minimind/out/yixiu-64M-F16.gguf \
+  -ngl 99 -c 4096 --no-mmap
+```
+
+单次问一句就直接退出：
+
+```bash
+/opt/llama/bin/llama-cli \
+  -m /home_hdd/donghui/projects/github/minimind/out/yixiu-64M-F16.gguf \
+  -ngl 99 -c 4096 --no-mmap \
+  -p '请说明《GM/T 0002-2012 SM4分组密码算法》中“4 算法结构”的内容。' -n 512
+```
+
 > chat template 由 GGUF 元数据携带；若输出不按 `<|im_start|>` 模板走，回头检查转换时 tokenizer / `chat_template` 是否写全。这个补丁保存在本机 `llama.cpp` 仓库里，更新 llama.cpp 后可能需要重打。
 
 #### 6.7.4 Ollama（服务已装，v0.40.16）
@@ -970,6 +1030,11 @@ modelscope download --model Shanghai_AI_Laboratory/internlm2-1_8b-reward \
 | **`eval_model.py` 已不存在** | 改名为根目录 `eval_llm.py`，且**不再一次接收两个模型路径**，改用 `--weight pretrain` / `--weight full_sft` 分别加载对比 |
 | **`--load_from` 传 `.pth` 文件** | 会联网拉 HF 报 `Network is unreachable`。它只接受 `model`（哨兵）、Transformers 目录或 HF repo id；权重由 `--save_dir` + `--weight` + 结构参数拼出 |
 | **`eval_llm.py` 看似"连不上"** | 大概率是卡在 `input('[0] 自动测试\n[1] 手动输入\n')` 等你输入；用 `echo 0 \|` 喂进去。最外层 `except (EOFError, KeyboardInterrupt): print()` 会吞掉异常静默退出 |
+| **`eval_llm.py` 先读菜单再读问题** | `echo '请说明...' \| python3 eval_llm.py ...` 会把问题喂给 `int(input())`，报 `ValueError: invalid literal for int()`；单次问句用 `printf '1\n%s\n' '问题' \| ...`，自动测试用 `echo 0 \| ... --prompt_file ...` |
+| **CTF 的 `messages` 格式不能直接喂 MiniMind SFT** | `SFTDataset` 的 `features` 只认 `conversations`；直接拿 `GMT.jsonl` 会报 `CastError: column names don't match`。训练用 `GMT_minimind.jsonl`，由 `messages` 版一一对应转换 |
+| **垂直语料全参数 SFT 容易学碎** | 初版 4326 条全是同一模板问句，答案多为表格/函数原型/目录碎片，1 epoch + `lr=1e-5` 后回答碎片化、通用能力受损。已重整为 2699 条（多样问句 + 过滤低质片段 + 保留短条款）；仍建议优先 LoRA 或混合通用 SFT 数据并降 lr |
+| **过滤过猛会删掉关键短条款** | 第二轮按 `<200 字` 一刀切，把 SM4「4 算法结构」这种短但完整的条款删掉，模型对该问题无样本而胡编；现在短条款只要有完整句就保留，答案下限 120 字 |
+| **`eval_llm.py` 重复惩罚硬编码** | 原代码 `repetition_penalty=1`，64M 小模型容易进入「依次构建…」循环刷屏；已改为 CLI `--repetition_penalty`，默认 1.1，GMT 权重建议 1.2 |
 | **结构参数不一致** | `eval_llm.py` 用 `strict=True`，训练时改过 `--hidden_size` / `--num_hidden_layers` / `--use_moe` 就必须传同样的值，否则 `size mismatch`。从文件名只能确定 768 + 非 MoE |
 | **SFT 加载权重是 `strict=False`** | 结构对不上时**可能不报错**但权重没加载上，这个坑比 pretrain 阶段隐蔽。注意它和蒸馏的 `FileNotFoundError` 不是一回事：后者卡在更前面的 `torch.load`（文件名带 `_moe` 找不到），`strict=False` 还没执行到 |
 | **蒸馏默认 `teacher_use_moe=1`** | 去找 `full_sft_768_moe.pth` → 直接报错。加 `--teacher_use_moe 0` 可跑，但退化成自蒸馏；真蒸馏需先训 MoE 版权重 |
@@ -1135,3 +1200,54 @@ echo 0 | python3 eval_llm.py --weight full_sft --max_new_tokens 32
 > 验证新权重用 `--weight full_dist_quick` / `--weight dpo_quick` / `--weight grpo_quick` 等；
 > LoRA 用 `echo 0 | python3 eval_llm.py --weight full_sft --lora_weight lora_quick --max_new_tokens 32`。
 > **快速验证跑出来的权重回答变差是正常的**，别拿它判断训练成败。
+
+## 附录 C：国密垂直数据集 GMT 训练与运行
+
+`crypto/GM-Standards/GMT.jsonl` 是每条 `{"messages": [user, assistant]}` 的数据，和 CTF 数据集格式一致，用户问题里带 `GM/T 0002-2012` 这样的国密标号。第一版 4326 条全是同一模板问句、答案混入表格/函数原型/目录碎片，训练后模型明显学碎；第二版按长度一刀切到 1913 条，又把 SM4「4 算法结构」这种短而完整的条款删掉了。现已**重新整理为 2699 条**：问句多样但保留标号，答案平均 382 字，下限 120 字，短而完整的条款保留，目录页、HTML 表格、函数原型等低质片段为 0。旧 `full_sft_gmt` 权重需要用新数据重训。MiniMind 的 `SFTDataset` 只认 `conversations` 字段，所以实际训练用同目录的 `GMT_minimind.jsonl`（由前者转换而来，内容一一对应）。如果只想先验证闭环，先截一个小文件即可。
+
+### 训练
+
+在 `trainer/` 下执行：
+
+```bash
+cd trainer
+source ../.venv/bin/activate          # 若已激活虚拟环境可跳过
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+python3 train_full_sft.py \
+  --data_path ../crypto/GM-Standards/GMT_minimind.jsonl \
+  --from_weight full_sft --save_weight full_sft_gmt \
+  --epochs 2 --batch_size 4 --accumulation_steps 1 --max_seq_len 512 \
+  --learning_rate 5e-6 \
+  --log_interval 10 --save_interval 200 --num_workers 0
+# 产出 ../out/full_sft_gmt_768.pth
+```
+
+说明：
+
+- 2060 12G 用 `batch_size 4 + max_seq_len 512`：等效 batch 仍为 4，但比原来的 `batch_size 1 + max_seq_len 1024` 少 4 倍 micro-step，速度更快且显存更稳；若 OOM，退到 `--batch_size 2 --accumulation_steps 2 --max_seq_len 512`。
+- `--learning_rate 5e-6` 是为了避免 64M 模型在窄领域语料上灾难性遗忘；如果效果仍差，优先改 LoRA 或混合 `sft_t2t_mini.jsonl`。
+- 只跑通闭环：`head -n 128 ../crypto/GM-Standards/GMT_minimind.jsonl > ../dataset/quick_gmt.jsonl`，再把 `--data_path` 改成 `../dataset/quick_gmt.jsonl`。
+
+### 运行 / 推理
+
+回到仓库根目录执行：
+
+```bash
+cd ..
+source .venv/bin/activate             # 若已激活虚拟环境可跳过
+printf '1\n%s\n' '请说明《GM/T 0002-2012 SM4分组密码算法》中“4 算法结构”的内容。' | \
+  python3 eval_llm.py --weight full_sft_gmt --max_new_tokens 512 --repetition_penalty 1.2
+```
+
+> `eval_llm.py` 先读 `[0] 自动测试 / [1] 手动输入` 菜单，再读提问。直接 `echo '问题' | python3 eval_llm.py ...` 会把问题当成菜单输入，报 `ValueError: invalid literal for int()`。上面的 `printf '1\n%s\n'` 是先选手动输入，再送问题。
+> `--repetition_penalty` 原先硬编码为 1，64M 小模型在窄领域问答里容易进入「依次构建…」循环刷屏；现在已改成命令行参数，默认 1.1，GMT 权重建议显式给 1.2。
+> 若走自动测试模式（`echo 0`），默认跑内置 8 条问题；指定自己的问题要用 `--prompt_file`，例如 `echo 0 | python3 eval_llm.py --weight full_sft_gmt --prompt_file /tmp/gmt_prompts.txt`。
+
+交互式对话：
+
+```bash
+python3 eval_llm.py --weight full_sft_gmt --max_new_tokens 512
+```
+
+`eval_llm.py` 默认 `--load_from model --save_dir out`，会加载 `out/full_sft_gmt_768.pth`；模型结构参数要与训练一致（默认 `hidden_size 768` / `num_hidden_layers 8` / `--use_moe 0`）。
