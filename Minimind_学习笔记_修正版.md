@@ -1035,6 +1035,7 @@ modelscope download --model Shanghai_AI_Laboratory/internlm2-1_8b-reward \
 | **垂直语料全参数 SFT 容易学碎** | 初版 4326 条全是同一模板问句，答案多为表格/函数原型/目录碎片，1 epoch + `lr=1e-5` 后回答碎片化、通用能力受损。已重整为 2699 条（多样问句 + 过滤低质片段 + 保留短条款）；仍建议优先 LoRA 或混合通用 SFT 数据并降 lr |
 | **过滤过猛会删掉关键短条款** | 第二轮按 `<200 字` 一刀切，把 SM4「4 算法结构」这种短但完整的条款删掉，模型对该问题无样本而胡编；现在短条款只要有完整句就保留，答案下限 120 字 |
 | **`eval_llm.py` 重复惩罚硬编码** | 原代码 `repetition_penalty=1`，64M 小模型容易进入「依次构建…」循环刷屏；已改为 CLI `--repetition_penalty`，默认 1.1，GMT 权重建议 1.2 |
+| **`lr=5e-6` 太保守，训完仍像原模型** | 旧 `full_sft_gmt_768.pth` 相对 `full_sft_768.pth` 有 85 / 91 个 tensor 变化，但整体相对 L2 仅 0.0063；数据、GGUF、模板、样本都已排除后，优先用 full SFT `lr=2e-5` + 3 epochs，或 LoRA `lr=1e-4` + 3 epochs 重训 |
 | **结构参数不一致** | `eval_llm.py` 用 `strict=True`，训练时改过 `--hidden_size` / `--num_hidden_layers` / `--use_moe` 就必须传同样的值，否则 `size mismatch`。从文件名只能确定 768 + 非 MoE |
 | **SFT 加载权重是 `strict=False`** | 结构对不上时**可能不报错**但权重没加载上，这个坑比 pretrain 阶段隐蔽。注意它和蒸馏的 `FileNotFoundError` 不是一回事：后者卡在更前面的 `torch.load`（文件名带 `_moe` 找不到），`strict=False` 还没执行到 |
 | **蒸馏默认 `teacher_use_moe=1`** | 去找 `full_sft_768_moe.pth` → 直接报错。加 `--teacher_use_moe 0` 可跑，但退化成自蒸馏；真蒸馏需先训 MoE 版权重 |
@@ -1226,8 +1227,219 @@ python3 train_full_sft.py \
 说明：
 
 - 2060 12G 用 `batch_size 4 + max_seq_len 512`：等效 batch 仍为 4，但比原来的 `batch_size 1 + max_seq_len 1024` 少 4 倍 micro-step，速度更快且显存更稳；若 OOM，退到 `--batch_size 2 --accumulation_steps 2 --max_seq_len 512`。
-- `--learning_rate 5e-6` 是为了避免 64M 模型在窄领域语料上灾难性遗忘；如果效果仍差，优先改 LoRA 或混合 `sft_t2t_mini.jsonl`。
+- **（历史记录，已判定失败）** `--learning_rate 5e-6` 原本是为了避免 64M 模型在窄领域语料上灾难性遗忘；实测太保守，训完仍接近 `full_sft`，具体依据见下文。不要再把 5e-6 当作推荐值。
 - 只跑通闭环：`head -n 128 ../crypto/GM-Standards/GMT_minimind.jsonl > ../dataset/quick_gmt.jsonl`，再把 `--data_path` 改成 `../dataset/quick_gmt.jsonl`。
+
+### 新诊断：为什么前面都修了，效果仍不好
+
+上一轮 `full_sft_gmt` / `yixiu` 仍会泛化、胡编（如「密码壁挂」「是的，sm2算法是……」）并不一定是数据或转换又坏了。按实测逐项排除：
+
+- **不是用了旧数据 / 旧 GGUF**：`GMT.jsonl`、`GMT_minimind.jsonl` 都是 2026-12-13 20:59，新权重 `full_sft_gmt_768.pth` 是 21:04，GGUF `yixiu-64M-F16.gguf` 是 21:06；时间线是「数据 → 权重 → GGUF」，没有拿旧产物。
+- **不是 GGUF 丢了 chat template**：`out/yixiu-64M/config.json` 里 `architectures=['Qwen3ForCausalLM']`、`model_type='qwen3'`、`vocab_size=6400`；虽然该 `config.json` 自身 `has chat_template: False`，但 GGUF 字节里能查到 `chat_template`、`<|im_start|>`、`<|im_end|>` 和 assistant 生成模板。
+- **不是没有对应样本**：`SM2` 相关 314 条，`云服务器密码机` 73 条；「4.2.8 域元素到整数的转换」「A.2.1.4 高斯正规基」各 1 条。精确串 `sm2算法` 为 0 只是大小写/写法不同，不是缺数据。
+- **真正问题是权重几乎没动**：`lr=5e-6` + 2 epochs 太保守。虽然多数 tensor 有变化，但整体幅度很小，模型行为仍接近 `full_sft`。
+
+权重变化自检（在仓库根目录执行；对比的是旧失败权重）：
+
+```bash
+.venv/bin/python - <<'PY'
+import torch
+base=torch.load('out/full_sft_768.pth', map_location='cpu')
+gmt=torch.load('out/full_sft_gmt_768.pth', map_location='cpu')
+print('keys equal:', set(base)==set(gmt), 'n=',len(base))
+tot=0.0; bn=0.0; changed=0
+for k in base:
+    a=base[k].float(); b=gmt[k].float()
+    d=(a-b); tot += d.pow(2).sum().item(); bn += a.pow(2).sum().item()
+    if d.abs().max().item()>0: changed+=1
+print('changed tensors:', changed, '/', len(base))
+print('relative L2 change:', (tot/bn)**0.5)
+PY
+```
+
+> 上面保留的是当时实测命令原样；它只加载本地自己训练出的可信 `.pth`。若 PyTorch 版本支持，可给 `torch.load` 加 `weights_only=True` 更稳妥。
+
+实测结果：
+
+```text
+keys equal: True n= 91
+changed tensors: 85 / 91
+relative L2 change: 0.006292153696797894
+```
+
+结论：85 / 91 说明确实训练过、且结构 key 完全一致；但相对 L2 只有 `0.0063`，对 64M 模型来说几乎可以忽略，自然学不出稳定的国密问答行为。这个证据比「感觉没学会」更可靠，所以优先调学习率和轮数，而不是继续改数据格式或 GGUF 模板。
+
+### 新训练记录 / 推荐重试（待在有 GPU 的终端执行）
+
+> 本会话环境 `torch.cuda.is_available()=False`、`nvidia-smi` 连不上驱动，所以下面命令尚未在这里代跑；请在你的 GPU 终端执行。旧 `full_sft_gmt_768.pth` 保留作失败样本，不要直接覆盖。
+
+首选 full SFT（`lr=2e-5`，3 epochs）：
+
+```bash
+cd /home_hdd/donghui/projects/github/minimind/trainer
+source ../.venv/bin/activate
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+python3 train_full_sft.py \
+  --data_path ../crypto/GM-Standards/GMT_minimind.jsonl \
+  --from_weight full_sft --save_weight full_sft_gmt_v2 \
+  --epochs 3 --batch_size 4 --accumulation_steps 1 --max_seq_len 512 \
+  --learning_rate 2e-5 \
+  --log_interval 10 --save_interval 200 --num_workers 0
+# 产出 ../out/full_sft_gmt_v2_768.pth
+```
+
+备选 LoRA（`lr=1e-4`，3 epochs）：
+
+```bash
+python3 train_lora.py \
+  --data_path ../crypto/GM-Standards/GMT_minimind.jsonl \
+  --lora_name lora_gmt_v2 \
+  --epochs 3 --batch_size 4 --accumulation_steps 1 --max_seq_len 512 \
+  --learning_rate 1e-4 \
+  --log_interval 10 --save_interval 200 --num_workers 0
+# 产出 ../out/lora_gmt_v2_768.pth
+```
+
+回到仓库根目录评测（`--repetition_penalty 1.2` 继续保留）：
+
+```bash
+cd /home_hdd/donghui/projects/github/minimind
+source .venv/bin/activate
+
+printf '1\n%s\n' '请说明《GM/T 0002-2012 SM4分组密码算法》中“4 算法结构”的内容。' | \
+  python3 eval_llm.py --weight full_sft_gmt_v2 --max_new_tokens 512 --repetition_penalty 1.2
+
+printf '1\n%s\n' '请说明 SM2 中“4.2.8 域元素到整数的转换”的内容。' | \
+  python3 eval_llm.py --weight full_sft --lora_weight lora_gmt_v2 --max_new_tokens 512 --repetition_penalty 1.2
+```
+
+重训后的自检：把上面权重对比片段里的 `out/full_sft_gmt_768.pth` 改为 `out/full_sft_gmt_v2_768.pth`，期望相对 L2 明显大于 `0.0063`；如果仍在 0.01 量级，先查数据路径、学习率和 `--from_weight full_sft` 是否生效。
+
+> 下文「运行 / 推理」里的 `--weight full_sft_gmt` 是旧失败权重的命令，保留作对照；按新记录重训后请改用 `--weight full_sft_gmt_v2`。若走 GGUF / Ollama，也要用新权重重新转换，不要继续复用 `out/yixiu-64M-F16.gguf`。
+
+### 进一步排查：v2 仍不理想 → 过采样定位实验（已验证）
+
+v2 把 lr 提到 `2e-5`、跑满 3 epochs 后，低温度评测（`--temperature 0.01 --top_p 1.0`）仍会胡编。继续往训练管线里查，最终结论是：**管线本身没问题，关键是目标条款在语料里占比太低，模型只弱记住了原句，没有学会规则**。
+
+#### 排查证据
+
+- **样本没丢、没截断**：`crypto/GM-Standards/GMT_minimind.jsonl:57` 是「4.2.8 域元素到整数的转换」的唯一一条样本。用训练侧 `SFTDataset(max_length=512)` 复现：prompt 451 字符 / 302 token，未截断，228 个答案 token 全部进入 loss，末尾 `<|im_end|>` 也在监督范围内。
+- **训练确实跑完**：`checkpoints/full_sft_gmt_v2_768_resume.pth` 里 `epoch=2, step=675`，而 `675 = ceil(2699 / 4)`，即完整 3 epochs，不是半途保存。
+- **确实学到了这条样本**：三版权重对该答案的 teacher-forcing loss：
+  ```text
+  full_sft             2.3292
+  full_sft_gmt         1.6022
+  full_sft_gmt_v2      0.7229
+  ```
+- **不是采样随机性**：CPU 上用同一 v2 权重复现，`temperature=0.01` 仍胡编；换掉空 `<think>` 前缀、把 `--repetition_penalty` 从 1.2 改成 1.0，输出依旧不对。空 think 前缀的 loss 是 `0.7218`，无 think 前缀是 `0.7229`，`--open_thinking 1` 是 `0.7778`，差异可忽略，都不是主因。
+- **只是弱背原句，不是学会规则**：v2 在原问句 loss `0.7218`，两种改写问句分别是 `1.3020`、`1.2021`。
+- **占比极低**：这条样本 228 个监督 token，全量约 `2699 × 273` 个监督 token，占约 `0.03%`；3 epochs 也只有约 684 个相关 token，基本被其余 2698 条淹没。
+
+上面的 loss 可在仓库根目录用 CPU 复现（不需要 GPU）：
+
+```bash
+.venv/bin/python - <<'PY'
+import json, torch
+from transformers import AutoTokenizer
+from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
+tok=AutoTokenizer.from_pretrained('model')
+obj=json.loads(open('crypto/GM-Standards/GMT_minimind.jsonl').readlines()[56])
+ans=obj['conversations'][1]['content']
+questions={
+  'original': obj['conversations'][0]['content'],
+  'paraphrase1': 'SM2 标准里 4.2.8 节讲的是域元素到整数的转换，请问具体怎么转换？',
+  'paraphrase2': '在 GM/T 0003.1-2012 中，若 q=2^m，如何把域元素 α 转换成整数 x？',
+}
+cfg=MiniMindConfig(hidden_size=768, num_hidden_layers=8, use_moe=False)
+for w in ['full_sft', 'full_sft_gmt', 'full_sft_gmt_v2', 'full_sft_gmt_428probe']:
+    m=MiniMindForCausalLM(cfg)
+    m.load_state_dict(torch.load(f'out/{w}_768.pth', map_location='cpu'), strict=True)
+    m.eval()
+    for name, q in questions.items():
+        pre=f'<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+        pid=tok(pre, add_special_tokens=False).input_ids
+        ids=tok(pre+ans+'<|im_end|>\n', add_special_tokens=False).input_ids
+        labels=[-100]*len(pid)+ids[len(pid):]
+        with torch.no_grad():
+            loss=m(torch.tensor([ids]), labels=torch.tensor([labels])).loss.item()
+        print(w, name, round(loss, 4))
+PY
+```
+
+> 同上面的权重自检片段：这里只加载本地自己训练出的可信 `.pth`；若 PyTorch 版本支持，可给 `torch.load` 加 `weights_only=True`。
+
+#### 定位实验（已验证）：过采样 4.2.8
+
+把这一条临时扩成 100 条（原句 40 份 + 4 种问法各 15 份），从 `full_sft` 重新训练：
+
+```bash
+cd /home_hdd/donghui/projects/github/minimind
+.venv/bin/python - <<'PY'
+import json
+src='crypto/GM-Standards/GMT_minimind.jsonl'
+obj=json.loads(open(src).readlines()[56])
+q0=obj['conversations'][0]['content']
+ans=obj['conversations'][1]['content']
+qs=[
+  q0,
+  'SM2 标准中 4.2.8 节“域元素到整数的转换”是如何规定的？',
+  '在 GM/T 0003.1-2012 里，域元素 α 转成整数 x 的规则是什么？',
+  '请写出 q=2^m 时域元素到整数的转换公式。',
+  '4.2.8 域元素到整数的转换，输入和输出分别是什么？'
+]
+with open('/tmp/gmt_428_overfit.jsonl','w') as f:
+    for i, q in enumerate(qs):
+        for _ in range(40 if i == 0 else 15):
+            f.write(json.dumps({'conversations':[
+                {'role':'user','content':q},
+                {'role':'assistant','content':ans}
+            ]}, ensure_ascii=False)+'\n')
+print('wrote 100 samples')
+PY
+
+cd trainer
+source ../.venv/bin/activate
+python3 train_full_sft.py \
+  --data_path /tmp/gmt_428_overfit.jsonl \
+  --from_weight full_sft --save_weight full_sft_gmt_428probe \
+  --epochs 3 --batch_size 4 --accumulation_steps 1 --max_seq_len 512 \
+  --learning_rate 2e-5 --log_interval 5 --save_interval 25 --num_workers 0
+```
+
+评测（已实测正常复述公式）：
+
+```bash
+cd /home_hdd/donghui/projects/github/minimind
+printf '1\n%s\n' '请依据《GM/T 0003.1-2012 SM2 椭圆曲线公钥密码算法 第 1 部分: 总则》说明“4.2.8 域元素到整数的转换”的规定。' | \
+  python3 eval_llm.py --weight full_sft_gmt_428probe --max_new_tokens 256 \
+  --repetition_penalty 1.2 --temperature 0.01 --top_p 1.0
+```
+
+结果：
+
+```text
+权重                           原问句    改写1     改写2    rel_L2_vs_full_sft
+full_sft_gmt_v2               0.7218   1.3020   1.2021   0.040849
+full_sft_gmt_428probe         0.0008   0.0011   0.0053   0.007041
+```
+
+注意：probe 的权重变化反而更小（`0.0070 < 0.0408`），效果却完美。**相对 L2 变化量不能当质量指标**，关键是训练信号有没有集中到目标知识上。
+
+#### 修复方案
+
+- 不再盲目加 lr 或 epochs：v2 已证明权重动得够多，瓶颈是数据分布。
+- 正式做法是**多问法增强 + 过采样**：每条关键条款生成 5–10 种问法，答案保持标准原文或改写成自然说明；让关键条款合计占训练步数约 10%–20%，同时继续混合通用 SFT 数据，避免通用能力受损。
+- 增强数据集放在 `crypto/GM-Standards/GMT_minimind_aug.jsonl`（`crypto/` 已被 `.gitignore` 忽略，不进 git），训练时改 `--data_path` 指向它：
+  ```bash
+  python3 train_full_sft.py \
+    --data_path ../crypto/GM-Standards/GMT_minimind_aug.jsonl \
+    --from_weight full_sft --save_weight full_sft_gmt_aug \
+    --epochs 3 --batch_size 4 --accumulation_steps 1 --max_seq_len 512 \
+    --learning_rate 2e-5 --log_interval 10 --save_interval 200 --num_workers 0
+  ```
+- 如果目标是**精确复述标准条文**，优先走 RAG：检索原文 + 让 64M 模型组织语言，比让它硬记公式可靠得多。
+- 验收不要只看相对 L2；用「原问句 + 多种改写问句」的固定测试集看是否都能正确复述关键步骤。
 
 ### 运行 / 推理
 
