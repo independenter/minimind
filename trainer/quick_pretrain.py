@@ -156,10 +156,35 @@ if __name__ == "__main__":
         wandb.init(project=args.wandb_project, name=wandb_run_name, id=wandb_id, resume=resume)
 
     # ========== 5. 定义模型、数据、优化器 ==========
-    tokenizer = AutoTokenizer.from_pretrained('../model')   # 分词器就在仓库的 model/ 目录里，直接加载
-    model = MiniMindForCausalLM(lm_config)                  # 按 lm_config 搭出模型结构，此时权重是随机初始化的
-    if args.from_weight != 'none':                          # 不从头训：先加载一份已有权重，在它的基础上继续训
+    # 先说清 model/ 目录里有什么。它一共 5 个文件，全部随仓库自带（git clone 下来就有），里面没有训练好的模型权重：
+    #   model_minimind.py、model_lora.py、__init__.py   模型结构的源码。上面 import 的 MiniMindConfig、MiniMindForCausalLM 就定义在 model_minimind.py
+    #   tokenizer.json         分词器本体：6400 个 token 的"词 → id"对照表（id 为 0~6399）+ BPE 合并规则
+    #   tokenizer_config.json  分词器的配置：用哪个类、36 个特殊 token 各对应哪个 id、对话模板 chat_template
+    # 两个 tokenizer 文件是 minimind 作者训练好之后提交到仓库里的（对应的训练脚本是 trainer/train_tokenizer.py，
+    # 它的第 1 行就写着不建议重跑）。所以这里不是"训练分词器"，只是把现成的加载进来。
+    # 从头预训练时，现成的只有这个分词器；模型权重是下面随机初始化出来的，训练完才存进 ../out/
+
+    # AutoTokenizer.from_pretrained('../model') 的参数是一个目录，它到这个目录里依次读两个文件：
+    #   tokenizer_config.json → 得知 tokenizer_class 是 PreTrainedTokenizerFast，以及 bos / eos / pad 分别是哪个 token
+    #   tokenizer.json        → 拿到 6400 个 token 的词表和 BPE 规则
+    # 加载出来的 tokenizer 负责两个方向的翻译：文字 → id（喂给模型），id → 文字（把模型的输出还原成字）
+    # 例：'你能帮我做什么' → ['你能', '帮我', '做', '什么'] → [3667, 4834, 1714, 1403]
+    tokenizer = AutoTokenizer.from_pretrained('../model')
+    # 后面反复用到的 3 个 id（记在 tokenizer_config.json 里）：<|endoftext|>=0 当 pad，<|im_start|>=1 当 bos，<|im_end|>=2 当 eos
+
+    # 搭模型：按 lm_config 里的结构参数（层数、维度……）把网络建出来。它和分词器之间有两个约定：
+    #   词表大小：lm_config.vocab_size 默认 6400，必须和 tokenizer 的 6400 一致。
+    #             输入端 embed_tokens 是一张 [6400, hidden_size] 的表，负责 id → 向量；
+    #             输出端 lm_head 对每个位置算出 6400 个分数，对应"下一个 token 是每个词"的可能性。和分词器对不上就全乱了
+    #   bos / eos：lm_config 默认 bos_token_id=1、eos_token_id=2，正好是分词器的 <|im_start|> 和 <|im_end|>
+    # 此时的权重是随机的：MiniMindForCausalLM.__init__ 最后一行的 self.post_init() 会把所有 Linear 和 Embedding
+    # 的权重设成"均值 0、标准差 0.02"的正态分布，把 RMSNorm 的权重设成 1。
+    # 这是第 1 节 setup_seed 之后第一次用到随机数，所以同一个 --seed 每次建出来的初始权重都一样
+    model = MiniMindForCausalLM(lm_config)
+    if args.from_weight != 'none':   # 不从头训：加载一份训练过的权重，覆盖掉上面的随机权重，在它的基础上继续训
         moe_suffix = '_moe' if lm_config.use_moe else ''
+        # 权重文件是之前某次训练存下来的（就是第 8 节的存盘），命名规则 {前缀}_{hidden_size}{MoE 再加 _moe}.pth。
+        # 例：--from_weight pretrain 加载的就是 ../out/pretrain_768.pth（SFT 阶段就是在 pretrain 权重上接着训）
         weight_path = f'../out/{args.from_weight}_{lm_config.hidden_size}{moe_suffix}.pth'
         weights = torch.load(weight_path, map_location=args.device)
         model.load_state_dict(weights, strict=False)        # strict=False：名字和形状对得上的就加载，对不上的也不报错
