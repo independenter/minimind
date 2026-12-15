@@ -35,6 +35,7 @@ from torch import optim
 from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader, DistributedSampler
 from transformers import AutoTokenizer
+from transformers.utils import logging as hf_logging   # transformers 自己的日志模块，起个别名免得和标准库的 logging 混淆
 from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
 from dataset.lm_dataset import PretrainDataset
 
@@ -110,6 +111,13 @@ if __name__ == "__main__":
     if is_main:
         print(f'RANK: {os.environ.get("RANK", -1)}, dist.is_initialized(): {is_ddp}')
     setup_seed(args.seed + rank)                 # 多卡时每个进程的种子错开、互不相同；单进程就是 args.seed
+
+    # transformers 的日志默认只打印 WARNING 及以上，库里的 logger.info(...) 平时看不到。
+    # 这里在主进程把级别调到 INFO，就能看清它内部做了什么，比如加载分词器时依次读了哪些文件。
+    # 嫌输出太多就注释掉这一行；想看更细的，把 set_verbosity_info() 换成 set_verbosity_debug()。
+    # 不改代码也能打开：运行前设置环境变量 TRANSFORMERS_VERBOSITY=info
+    if is_main:
+        hf_logging.set_verbosity_info()
 
     # ========== 2. 配置目录、模型参数、检查ckp ==========
     os.makedirs(args.save_dir, exist_ok=True)
