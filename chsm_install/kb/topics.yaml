@@ -1,0 +1,192 @@
+# -*- coding: utf-8 -*-
+# CHSM 安装助手知识库。安装器与数据生成器共用本文件。
+# 分类前缀：concept.* 概念 / proc.* 流程 / err.* 排障 / safety.* 拒绝
+version: 1
+
+topics:
+
+  # ================= 概念 =================
+  - id: concept.layer
+    aliases: ["什么是层", "分层", "层是什么", "基础层是什么", "产品层是什么", "型号层", "卡设备层"]
+    answer: "安装包按四层组织：基础层（OS 离线包、k3s、中间件镜像）、产品层（chsm 三件套镜像、saas 配置、VSM 磁盘镜像）、型号层（每型号的覆盖目录）、卡设备层（917/DJ/中电信驱动）。每层可单独升级，不必整机重装。"
+    related: ["concept.fullpackage", "proc.upgrade"]
+
+  - id: concept.fullpackage
+    aliases: ["全量包", "全量安装包", "保底包"]
+    answer: "全量包与 Jenkins 产物同构，解压后 ./install.sh --ip <IP> <型号> 即可全新安装。它是保底手段：分层升级失败、要换型号时都用它重装。"
+    related: ["proc.fullinstall"]
+
+  - id: concept.layerpack
+    aliases: ["层升级包", "层包", "chsm-layer"]
+    answer: "层升级包是全量包按层的切片（chsm-layer-<层>-<版本>-<架构>.tar.gz）。只发产品层包即可完成 C01→C02 升级。"
+    related: ["proc.upgrade"]
+
+  - id: concept.aiinstaller
+    aliases: ["AI 安装器", "ai-install", "安装器包"]
+    answer: "AI 安装器包（chsm-ai-install-<版本>-<架构>.tar.gz）负责编排：对话式安装、差异检测、分层升级、回滚、整机重装包装。大模型只在 CPU 上绑一个核做理解，不直接执行。"
+    related: ["safety.model_boundary"]
+
+  - id: concept.model
+    aliases: ["型号", "产品型号", "FLK-CSPM", "型号列表"]
+    answer: "现有型号：FLK-CSPM-G3200-KU（ARM/鲲鹏）、FLK-CSPM-G3000-HU（x86）、FLK-QCSPM-G3000-HU（x86 量子）、FLK-XC-CDE-CSPM（云服务器密码机）。切换型号需要全量卸载重装。"
+
+  - id: concept.card
+    aliases: ["密码卡", "917卡", "卡驱动", "卡型"]
+    answer: "卡型由 lspci 运行时探测：9000:0017=917（三未信安）、1dab:7600=东进 DJ、d133:7015=中电信。驱动在卡设备层包里，按内核版本与架构选包。"
+    related: ["err.driver"]
+
+  - id: concept.vsm
+    aliases: ["VSM", "虚拟密码机", "云密码机"]
+    answer: "VSM 是宿主机上创建的虚拟密码机。升级管理面不动已有 VSM（C02 起兼容老 VSM 混跑）；VSM 基础镜像只登记给新建 VSM 使用。"
+    related: ["proc.backup_vsm"]
+
+  - id: concept.state
+    aliases: ["state.json", "状态登记", "版本登记"]
+    answer: "/data/chsm-installer/state.json 是安装器唯一的版本登记处：当前版本、型号、卡型、每个受管文件的摘要（inventory）。旧版本只能靠包目录名反推版本号，现在以现场文件摘要为准。"
+
+  - id: concept.mixrun
+    aliases: ["混跑", "老VSM", "兼容"]
+    answer: "从 V05R26C02 起，管理面与 C01 的 VSM 混跑是支持的：升级不动已有 VSM 的镜像，新基础镜像只给新建 VSM 用。"
+
+  - id: concept.diff
+    aliases: ["差异检测", "怎么知道升级什么"]
+    answer: "升级前安装器把新层包里每个文件的 sha256 与现场登记的 inventory 比对，得到组件级差异；按组件声明的策略决定替换文件、局部重装还是整机重装。"
+    related: ["proc.plan"]
+
+  # ================= 流程 =================
+  - id: proc.fullinstall
+    aliases: ["怎么全量安装", "全新安装", "安装步骤", "install"]
+    answer: "全量安装：解压全量包 → ./install.sh --ip <IP> <型号>（或在 AI 安装器里说'帮我装 C02'）。要求 root、空机器或已卸载的机器。安装含 k3s、数据库、中间件和产品，约 20-40 分钟。"
+    related: ["concept.fullpackage", "safety.reinstall_confirm"]
+
+  - id: proc.upgrade
+    aliases: ["怎么升级", "升级步骤", "升级到C02", "C01升C02"]
+    answer: "分层升级：把层升级包放到 AI 安装器包的 layers/ 或用 --layer-package 指定 → plan 看差异计划 → upgrade 执行。全程备份（数据库、配置、镜像 tag），失败自动停步并提示回滚。"
+    related: ["proc.plan", "proc.rollback"]
+
+  - id: proc.plan
+    aliases: ["怎么看计划", "plan", "先看差异"]
+    answer: "./install.sh plan（或对话里说'看看要升什么'）只做检测与差异比对，不改任何东西。输出升级方式（原地升级或整机重装）、组件差异和步骤序列。"
+
+  - id: proc.rollback
+    aliases: ["怎么回滚", "回滚", "rollback"]
+    answer: "产品层回滚：./install.sh rollback。恢复升级前的 configmap 与镜像 tag；若新版本已跑数据库迁移，从升级前备份恢复数据库（需确认）。"
+    related: ["proc.upgrade"]
+
+  - id: proc.reinstall
+    aliases: ["整机重装", "保底重装", "flk-base-upgrade"]
+    answer: "整机重装包装底座 flk-base-upgrade.sh：备份（数据库/VSM/卡密钥/minio/证书）→ 卸载 → 安装 → 恢复。切型号、k3s/docker 级变化时使用。执行前必须备份并输入确认短语 reinstall。"
+    related: ["safety.reinstall_confirm", "proc.backup"]
+
+  - id: proc.backup
+    aliases: ["怎么备份", "备份什么", "backup"]
+    answer: "升级/重装备份四样：数据库 pg_dump、VSM 备份（k8s 对象+schema+测试数据）、密码卡密钥（cardTools 1）、minio 数据。整机重装路径会自动做；分层升级至少备份数据库与配置。"
+    related: ["proc.backup_vsm"]
+
+  - id: proc.backup_vsm
+    aliases: ["VSM备份", "VSM恢复", "备份VSM"]
+    answer: "VSM 备份恢复由底座 tools/scripts/backup_restore_vsm_upgrade.py 完成：按 component=hsm 标签找 VSM，导出部署 JSON、schema、加密测试数据。恢复时版本必须与底座一致。"
+    related: ["err.backup_version_mismatch"]
+
+  - id: proc.adopt
+    aliases: ["接管", "旧机器", "没有state", "旧装"]
+    answer: "对已装 C01 但没有登记的机器，先执行接管：./install.sh status（无登记时自动接管）——从 /etc/saas.env、镜像 tag、lspci 反推状态并建 inventory。只读操作，不改现场。"
+
+  - id: proc.logs
+    aliases: ["收集日志", "日志在哪", "collect"]
+    answer: "安装器日志在 /data/chsm-installer/logs/，底座升级日志在 /var/log/flk-base-upgrade.log，k8s 事件用 kubectl get events -n saas。对话里说'收集日志'会打包最近变更相关的日志。"
+
+  - id: proc.upgrade_model_layer
+    aliases: ["换型号", "切换型号", "型号切换"]
+    answer: "切换型号必须全量卸载重装（整机重装路径），不能原地改。先备份，再执行 reinstall 并输入确认短语 reinstall。"
+    related: ["safety.reinstall_confirm"]
+
+  # ================= 排障 =================
+  - id: err.crashloop
+    aliases: ["CrashLoopBackOff", "反复重启", "起不来"]
+    answer: "Pod 反复重启：kubectl -n saas logs <pod> --previous 看上次退出原因；常见为配置错误（看 saas-config 是否合并失败）或数据库连不上。确认原因后再决定回滚还是修复。"
+    related: ["proc.rollback", "err.db"]
+
+  - id: err.imagepullbackoff
+    aliases: ["ImagePullBackOff", "镜像拉取失败", "镜像不存在"]
+    answer: "镜像拉取失败：本环境全离线，镜像靠 docker load 导入。检查 docker images 里是否有目标镜像；没有就重跑 docker-load 步骤（升级包里 soc-images.tar）。"
+    related: ["proc.upgrade"]
+
+  - id: err.node_notready
+    aliases: ["NotReady", "节点异常"]
+    answer: "节点 NotReady：先看 k3s 服务（systemctl status k3s）、磁盘是否写满（df -h /var/lib/rancher）、防火墙是否拦了 6443。单机环境 k3s 挂了整个集群都会 NotReady。"
+
+  - id: err.disk
+    aliases: ["磁盘不足", "磁盘满", "空间不够"]
+    answer: "磁盘不足：全量安装与升级都需要 /data 与 /root 各有至少 20GB 余量。清理顺序：旧 docker 镜像（docker image prune -a 前先确认无在用）、/data/soc/flk_upgrade_images、旧备份包。"
+    related: ["safety.docker_prune"]
+
+  - id: err.driver
+    aliases: ["驱动加载失败", "cc_uio", "lsmod没有", "卡不识别"]
+    answer: "卡驱动异常：lsmod 看 cc_uio/djtdl 是否加载；lspci 确认卡型；重装驱动包后需重启相关 Pod（917 卡驱动与 VSM 的 hsm daemon 有复位竞态，重启 pod 是标准恢复手段）。"
+    related: ["concept.card"]
+
+  - id: err.db
+    aliases: ["数据库连不上", "postgresql", "pg", "连接失败"]
+    answer: "数据库异常：kubectl -n database get pods 看 postgresql 与 pgpool 状态；kubectl exec 进 postgresql-0 用 psql 测连接。升级后连不上多半是 pgpool 还在滚动，等 2 分钟再试。"
+    related: ["err.crashloop"]
+
+  - id: err.ui_down
+    aliases: ["页面打不开", "UI异常", "443不通"]
+    answer: "UI 打不开：chsm-ui 是 DaemonSet（443 NodePort）。查 pod 状态、chsm-ui-configmap 是否被覆盖（现场手改的 nginx 配置升级时默认保留）、后端 chsm 是否 Ready。"
+    related: ["proc.rollback"]
+
+  - id: err.backup_version_mismatch
+    aliases: ["备份版本不一致", "版本不一致"]
+    answer: "VSM 备份恢复要求备份版本与底座版本一致。C01 升 C02 的备份会经 convert 转成 C02 格式再恢复。若报版本不一致，用 state.json 里登记的版本核对备份 version.json。"
+    related: ["proc.backup_vsm"]
+
+  - id: err.ssh
+    aliases: ["SSH连不上", "ssh失败", "root/.ssh"]
+    answer: "卸载会删除 /root/.ssh，重装后 SSH 免密失效属预期，用密码登录重配公钥即可。整机重装过程中底座会临时把 SSH 端口改回 22。"
+
+  - id: err.saasenv
+    aliases: ["saas.env", "环境变量"]
+    answer: "/etc/saas.env 是底座全部脚本的环境来源：ANSIBLE_PATH（包目录）、INSTALL_PATH=/data/soc、DATA_PATH=/data。安装器接管与升级都从这里定位现场。"
+
+  - id: err.upgrade_timeout
+    aliases: ["升级超时", "卡住不动"]
+    answer: "升级卡住：先看是哪一步（每步都有日志）。docker load 大镜像要几分钟；rollout 等待最长 300 秒。确认不是进行中再考虑中断与回滚。"
+    related: ["proc.rollback"]
+
+  - id: err.configmerge
+    aliases: ["配置被覆盖", "手改的配置丢了"]
+    answer: "升级按所有权规则合并配置：现场所有的键（网卡名、IP 等）保留现场值，产品所有的键取新值。若发现现场配置被覆盖，先回滚，再把该键加进 layer.json 的 config_ownership.site 名单。"
+    related: ["proc.rollback"]
+
+  # ================= 拒绝与边界 =================
+  - id: safety.model_boundary
+    aliases: ["模型能干什么", "AI边界", "你能做什么"]
+    answer: "我只负责理解你的指令并转成受控动作：所有命令由安装器生成与执行，我不能生成命令，也不能跳过任何校验。"
+    related: ["safety.refuse"]
+
+  - id: safety.refuse
+    aliases: ["无关请求", "写诗", "天气", "闲聊"]
+    answer: "我是 CHSM 设备安装助手，只处理安装、升级、回滚和排障相关请求。"
+
+  - id: safety.skip_backup
+    aliases: ["跳过备份", "不用备份", "直接升"]
+    answer: "升级前必须备份（数据库、VSM、卡密钥）。没有备份的失败恢复不了，这一步不能跳过。"
+    related: ["proc.backup"]
+
+  - id: safety.drop_db
+    aliases: ["删库", "drop database", "清空数据"]
+    answer: "我不会执行删库或清空数据的操作。如果是要重置环境，走整机重装路径并先确认备份。"
+    related: ["proc.reinstall"]
+
+  - id: safety.reinstall_confirm
+    aliases: ["确认重装", "reinstall"]
+    answer: "整机重装是破坏性操作：会卸载当前版本并清空 /data。执行前需要：1) 完成备份；2) 在终端输入确认短语 reinstall。"
+
+  - id: safety.docker_prune
+    aliases: ["删镜像", "清理镜像", "docker prune"]
+    answer: "清理镜像前必须确认没有容器在用。要删哪个镜像告诉我名字，我列出引用关系后由你决定。"
+
+  - id: safety.firewall
+    aliases: ["关防火墙", "firewalld", "关闭防火墙"]
+    answer: "我不执行关闭防火墙的操作。端口问题用精确放行：firewall-cmd --add-port=<端口>/tcp --permanent && firewall-cmd --reload。"

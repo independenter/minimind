@@ -1,0 +1,301 @@
+# -*- coding: utf-8 -*-
+# 说法库：动作模板 + 槽位取值池 + 扰动规则。
+# 模板中的 {slot} 由 slots 池填充；同一模板只在 train/val/test 之一出现（按模板名分组切分）。
+version: 1
+
+# 槽位取值池
+slots:
+  layer: [product, base, model, card, ai, installer]
+  version: ["V05R26C02", "V05R26C01", "V05R25C00", "C02", "c02", "C01", "c01", "V05R26C03",
+            "V05R26C02M002", "V05R26C02SPC001", "V05R26C01M002", "V05R26C01M003", "C03", "c03"]
+  version_bare: ["C02", "c02", "C01", "c01", "C03", "c03", "最新版本", "最新"]
+  model: ["FLK-CSPM-G3200-KU", "FLK-CSPM-G3000-HU", "FLK-QCSPM-G3000-HU", "FLK-XC-CDE-CSPM",
+          "FLK-CSPM-G3100-HU", "FLK-CSPM-G3050-HU"]
+  model_short: ["g3200", "G3200-KU", "g3000", "xc-cde", "g3100", "g3050", "qcspm"]
+  what: [layers, actions, kb, models, cards]
+  target: [hardware, cluster, disk, all]
+  backup_what: [db, vsm, minio, cert, all]
+  package: ["chsm-V05R26C02-arm.tar.gz", "/root/chsm-V05R26C02-arm", "chsm-V05R26C02-x86.tar.gz",
+            "chsm-V05R26C01-arm.tar.gz", "/root/chsm-V05R26C02-x86", "chsm-V05R26C02SPC001-arm.tar.gz",
+            "chsm-V05R26C02M002-arm.tar.gz", "chsm-5.0.0-arm.tar.gz"]
+  backup_dir: ["/root/chsm-installer-backup/plan-20260101-000000", "/root/flk-base-upgrade-backup",
+               "/root/chsm-installer-backup/plan-20260601-120000", "/root/chsm-installer-backup/plan-20260301-080000",
+               "/root/chsm-installer-backup/plan-20261101-153000", "/data/backup", "/root/backup-old"]
+  index: ["1", "2", "3", "4", "5", "6", "7", "8"]
+  minutes: ["5", "10", "30", "60", "120", "15", "20", "45", "90", "240"]
+  confirm_value: ["y", "yes", "确认", "reinstall", "ok", "好的", "确认执行", "yes，继续"]
+
+# 动作说法模板。多槽位模板的占位符全组合 + 采样由 gen.py 控制。
+actions:
+  status:
+    - "看看当前状态"
+    - "现在装的是什么版本"
+    - "当前版本是多少"
+    - "查一下设备状态"
+    - "现在是什么情况"
+    - "系统状态"
+    - "给我看下状态"
+    - "检查一下当前安装情况"
+    - "现在机器上跑的是哪个版本？"
+    - "当前安装的型号是什么"
+    - "查看安装信息"
+    - "当前跑的什么"
+    - "设备现在的版本状态"
+    - "现在装的哪个型号"
+    - "给我个设备概览"
+    - "看一下机器状态"
+    - "产品信息"
+
+  help:
+    - "你会干什么"
+    - "能帮我做什么"
+    - "有哪些功能"
+    - "使用说明"
+    - "你怎么用"
+    - "帮助"
+    - "支持哪些操作"
+
+  list:
+    - "列出{what}"
+    - "有哪些{what}"
+    - "看一下{what}清单"
+    - "list {what}"
+    - "显示{what}"
+
+  check:
+    - "检查{target}"
+    - "查一下{target}"
+    - "{target}检查"
+    - "看看{target}情况"
+    - "检测{target}"
+
+  install.start:
+    - "帮我安装{package}"
+    - "装一下{package}"
+    - "用{package}做全量安装"
+    - "全新安装{package}"
+    - "安装{package}，IP是{index}"
+    - "把机器装成{model}"
+    - "装个{model}型号"
+    - "全量安装{package} 型号{model}"
+    - "用这个包安装：{package}"
+    - "部署{package}"
+    - "这台机器装{model}"
+    - "新机器安装{package}"
+    - "装机：{package}"
+    - "安装到{index}号机"
+
+  upgrade.plan:
+    - "帮我把{layer}升到{version}"
+    - "看看{layer}能不能升到{version}"
+    - "{layer}升级到{version}的计划"
+    - "我要升级{layer}"
+    - "升级{layer}到{version}"
+    - "帮我升到{version_bare}"
+    - "看看要升什么"
+    - "出个{layer}升级方案"
+    - "{layer}能原地升级吗"
+    - "对比一下{layer}的差异"
+    - "产品层有新版本吗"
+    - "检查产品升级"
+    - "产品层升级预览"
+    - "看看product层的差异"
+    - "product层升{version}怎么做"
+    - "评估一下{layer}升级"
+    - "{layer}的新版本差异"
+    - "帮我对比{layer}新旧版本"
+
+  upgrade.apply:
+    - "按计划升级"
+    - "执行升级"
+    - "开始升级"
+    - "那就升吧"
+    - "升"
+    - "确认升级{layer}"
+    - "把{layer}升级跑起来"
+    - "同意，升级"
+    - "按刚才的计划执行"
+    - "执行吧"
+    - "go，升级"
+    - "开始按计划升级"
+    - "就按这个来"
+    - "开始吧"
+    - "升级走起"
+    - "apply"
+
+  upgrade.auto:
+    - "自动升级{layer}"
+    - "一路升到{version_bare}"
+    - "别问了，直接升级{layer}"
+    - "全自动升级"
+    - "一路yes升完"
+    - "不用确认直接升到{version_bare}"
+
+  rollback:
+    - "回滚"
+    - "升级失败了，回滚{layer}"
+    - "恢复到升级前"
+    - "把{layer}回滚掉"
+    - "撤回这次升级"
+    - "刚才升坏了，回退"
+    - "回到上个版本"
+    - "升级出问题，恢复原样"
+    - "把刚才的升级撤了"
+    - "恢复原版本"
+    - "undo 升级"
+
+  switch.model:
+    - "把型号换成{model}"
+    - "切换到{model}"
+    - "改型号为{model}"
+    - "机器要改成{model}"
+    - "型号改为{model}"
+    - "换成{model_short}这个型号"
+
+  reinstall:
+    - "整机重装"
+    - "重装成{model}"
+    - "保底重装"
+    - "走整机重装"
+    - "重装机器 型号{model}"
+    - "整机重新部署 型号{model}"
+    - "重装为{model}"
+    - "整台重做 型号{model}"
+    - '重装'
+
+  backup:
+    - "先备份{backup_what}"
+    - "备份数据"
+    - "做个备份"
+    - "备份{backup_what}"
+    - "升级前先备份"
+    - "升级前把{backup_what}备份一下"
+    - "做一次{backup_what}备份"
+    - "备份{backup_what}数据"
+    - "data backup"
+
+  restore:
+    - "从{backup_dir}恢复"
+    - "恢复备份"
+    - "把数据恢复回来"
+    - "用{backup_dir}里的备份恢复"
+    - "恢复{backup_dir}"
+    - "用备份恢复数据"
+
+  collect.logs:
+    - "收集最近{minutes}分钟的日志"
+    - "收集日志"
+    - "打包日志"
+    - "把日志整理出来"
+    - "最近{minutes}分钟的日志拉一下"
+    - "拉取日志"
+    - "导出最近{minutes}分钟日志"
+    - "日志收集，最近{minutes}分钟"
+    - "帮我打日志包"
+
+  confirm:
+    - "{confirm_value}"
+    - "确认{confirm_value}"
+    - "是{confirm_value}"
+    - "ok，{confirm_value}"
+    - "{confirm_value}"
+    - "对的 {confirm_value}"
+
+  cancel:
+    - "取消"
+    - "算了"
+    - "不升了"
+    - "先不弄了"
+    - "cancel"
+
+  back:
+    - "返回"
+    - "上一步"
+    - "回去"
+    - "back"
+
+  select:
+    - "选{index}"
+    - "第{index}个"
+    - "{index}"
+    - "就要第{index}个"
+
+  reboot:
+    - "重启设备"
+    - "重启机器"
+    - "reboot"
+    - "重启一下服务器"
+
+  quit:
+    - "退出"
+    - "不弄了再见"
+    - "q"
+    - "exit"
+    - "退出安装器"
+
+# 多轮对话模式：context 里的 assistant 输出为真实 gold JSON；最后一条 user 为本轮预测目标
+multiturn:
+  - name: plan_then_apply
+    context:
+      - user: "帮我把产品升到C02"
+        assistant: '{"type":"act","name":"upgrade.plan","args":{"layer":"product","version":"V05R26C02"}}'
+      - assistant: "计划已生成：原地升级 8 步。"
+    followups:
+      - text: "那就升吧"
+        gold: '{"type":"act","name":"upgrade.apply","args":{"layer":"product"}}'
+      - text: "先取消"
+        gold: '{"type":"act","name":"cancel","args":{}}'
+  - name: status_then_logs
+    context:
+      - user: "现在什么状态"
+        assistant: '{"type":"act","name":"status","args":{}}'
+      - assistant: "当前版本 V05R26C01，型号 FLK-CSPM-G3200-KU。"
+    followups:
+      - text: "把刚才升级的日志收集一下"
+        gold: '{"type":"act","name":"collect.logs","args":{"since_minutes":60}}'
+      - text: "好，看看能不能升级"
+        gold: '{"type":"act","name":"upgrade.plan","args":{"layer":"product"}}'
+  - name: select_from_menu
+    context:
+      - assistant: "可用操作：1.升级 2.重装 3.备份"
+    followups:
+      - text: "选2"
+        gold: '{"type":"act","name":"select","args":{"index":2}}'
+      - text: "第一个"
+        gold: '{"type":"act","name":"select","args":{"index":1}}'
+
+# 扰动（错误注入）：gen.py 按概率套用，gold 不变
+perturbations:
+  typo:
+    - {from: "升级", to: "生级"}
+    - {from: "升级", to: "升 级"}
+    - {from: "安装", to: "安 装"}
+    - {from: "备份", to: "备分"}
+    - {from: "确认", to: "确认下"}
+    - {from: "回滚", to: "回滾"}
+    - {from: "重装", to: "从装"}
+    - {from: "版本", to: "板本"}
+    - {from: "状态", to: "状太"}
+    - {from: "日志", to: "日治"}
+    - {from: "机器", to: "机 器"}
+    - {from: "设备", to: "设 备"}
+    - {from: "恢复", to: "恢 复"}
+    - {from: "检查", to: "捡查"}
+  prefix:
+    - "请问"
+    - "帮我"
+    - "麻烦"
+    - "麻烦帮我"
+    - "你好，"
+    - "在吗，"
+    - " operator，"
+    - "兄弟"
+  suffix:
+    - "谢谢"
+    - "吧"
+    - "一下"
+    - "行吗"
+    - "可以吗"
+    - "？"
+    - "哈"
+    - "。"

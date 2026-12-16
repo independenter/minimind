@@ -1,0 +1,43 @@
+# -*- coding: utf-8 -*-
+# 状态摘要片段池：gen.py 组合出 system 提示里的"当前设备状态"。
+# 模型要学会从状态里取默认值（如"升级到最新"时用状态里的可用版本）。
+version: 1
+
+installed_none:
+  - "未安装/未登记（全新机器或已卸载）"
+  - "尚未检测到已安装产品"
+
+installed_c01:
+  - "版本 V05R26C01, 型号 FLK-CSPM-G3200-KU, 卡 917, 3 个VSM"
+  - "版本 V05R26C01, 型号 FLK-CSPM-G3000-HU, 卡 917, 1 个VSM"
+  - "版本 V05R26C01, 型号 FLK-XC-CDE-CSPM, 无卡"
+  - "版本 V05R26C01M002, 型号 FLK-CSPM-G3200-KU, 卡 917"
+
+installed_c02:
+  - "版本 V05R26C02, 型号 FLK-CSPM-G3200-KU, 卡 917"
+  - "版本 V05R26C02, 型号 FLK-CSPM-G3000-HU, 无卡"
+
+layer_available:
+  product:
+    - "随包可用层升级包: product V05R26C02（upgrade_from V05R26C01）"
+    - "随包可用层升级包: product V05R26C02"
+  base:
+    - "随包可用层升级包: base 5.1.0"
+  model:
+    - "随包可用型号层: FLK-CSPM-G3200-KU"
+  card:
+    - "随包可用卡层: 917（内核 4.19.90-0.240102, aarch64）"
+  ai:
+    - "随包可用层升级包: ai 0.2.0"
+  installer:
+    - "随包可用层升级包: installer 0.2.0"
+
+package_dir:
+  - "包目录 /root/chsm-V05R26C02-arm"
+  - "包目录 /root/chsm-V05R26C01-arm"
+  - "无全量包目录"
+
+notes:
+  - "混跑兼容：升级不动已有 VSM"
+  - "升级前自动备份（数据库/配置/镜像tag）"
+  - "整机重装需确认短语 reinstall"

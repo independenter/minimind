@@ -1,0 +1,7 @@
+# 训练机依赖（版本与设备端运行时一致）
+# torch 按训练机安装：见 README.md 的 CUDA 源选择
+transformers==4.57.6
+tokenizers==0.22.2
+datasets==3.6.0
+pyyaml==6.0.2
+numpy==1.26.4
