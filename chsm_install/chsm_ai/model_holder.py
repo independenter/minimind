@@ -38,11 +38,17 @@ def _kb_ids():
 
 
 class ModelHolder(object):
-    """真实模型持有者。torch 导入失败或权重缺失时 ready=False。"""
+    """真实模型持有者。torch 导入失败或权重缺失时 ready=False。
 
-    def __init__(self, weights_path=None, model_dir=None):
+    device/threads：部署默认 cpu + 单核（taskset 由 ai_client 负责）；
+    离线评测可传 device="cuda"、threads=None 提速。
+    """
+
+    def __init__(self, weights_path=None, model_dir=None, device="cpu", threads=1):
         self.weights_path = weights_path
-        self.model_dir = model_dir or _MODEL_DIR
+        self.model_dir = model_dir or _model_dir()
+        self.device = device
+        self.threads = threads
         self.model = None
         self.tokenizer = None
         self.ready = False
@@ -55,7 +61,8 @@ class ModelHolder(object):
             self.error = "torch unavailable: %s" % e
             return False
         torch = __import__("torch")
-        torch.set_num_threads(1)
+        if self.threads:
+            torch.set_num_threads(self.threads)
         weights = self.weights_path or os.path.join(
             os.path.dirname(self.model_dir), "weights", "chsm_install_768.pth")
         if not os.path.isfile(weights):
@@ -65,15 +72,16 @@ class ModelHolder(object):
             from transformers import AutoTokenizer
             from model.model_minimind import MiniMindConfig, MiniMindForCausalLM
             self.tokenizer = AutoTokenizer.from_pretrained(self.model_dir)
-            state = torch.load(weights, map_location="cpu")
-            config = MiniMindConfig(hidden_size=state.get("config", {}).get("hidden_size", 768),
-                                    num_hidden_layers=state.get("config", {}).get("num_hidden_layers", 8))
+            state = torch.load(weights, map_location=self.device)
+            cfg = state.get("config", {}) if isinstance(state, dict) else {}
+            config = MiniMindConfig(hidden_size=cfg.get("hidden_size", 768),
+                                    num_hidden_layers=cfg.get("num_hidden_layers", 8))
             self.model = MiniMindForCausalLM(config)
-            missing, unexpected = self.model.load_state_dict(
-                state.get("model", state), strict=False)
+            payload = state.get("model", state) if isinstance(state, dict) else state
+            missing, unexpected = self.model.load_state_dict(payload, strict=False)
             if missing:
                 raise RuntimeError("weights mismatch: missing=%s" % missing[:5])
-            self.model.eval()
+            self.model.eval().to(self.device)
             self.ready = True
             return True
         except Exception as e:  # noqa: BLE001
@@ -85,7 +93,7 @@ class ModelHolder(object):
         import torch
         from chsm_ai import prompt as prompt_mod
         prompt = prompt_mod.build_prompt(text, state_summary, self.tokenizer)
-        input_ids = torch.tensor(prompt["input_ids"], dtype=torch.long)
+        input_ids = torch.tensor(prompt["input_ids"], dtype=torch.long).to(self.device)
         with torch.no_grad():
             output_ids = self.model.generate(
                 input_ids.unsqueeze(0),

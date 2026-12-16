@@ -65,7 +65,10 @@ def main(stdin=None, stdout=None, holder=None):
             holder = _Fake()
         else:
             from chsm_ai.model_holder import ModelHolder
-            holder = ModelHolder(weights_path=os.environ.get("CHSM_AI_WEIGHTS"))
+            holder = ModelHolder(
+                weights_path=os.environ.get("CHSM_AI_WEIGHTS"),
+                device=os.environ.get("CHSM_AI_DEVICE", "cpu"),
+                threads=int(os.environ.get("CHSM_AI_THREADS", "1") or 0))
             if not holder.load():
                 sys.stderr.write("[worker] model load failed: %s\n" % holder.error)
                 sys.stdout.flush()

@@ -24,7 +24,11 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-AI_ROOT = HERE  # vendored：chsm_ai/kb/nlu 都在本目录
+ROOT = os.path.dirname(HERE)
+AI_ROOT = os.path.join(ROOT, "ai")
+for p in (AI_ROOT,):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 
 def load_jsonl(path):
@@ -115,12 +119,25 @@ class RulesEngine(object):
 
 
 class WorkerEngine(object):
-    """经 ai_client 调真实模型。"""
+    """经 ai_client 调真实模型。device/threads 传给 worker（评测可用 GPU 提速）。
 
-    def __init__(self, weights=None, cpu=None):
+    limit: 只评前 N 条（快速冒烟）；None = 全量。
+    """
+
+    def __init__(self, weights=None, cpu=None, device=None, threads=None, limit=None):
         sys.path.insert(0, HERE)
         from chsm_ai.ai_client import AiClient
-        self.client = AiClient(weights=weights, cpu=cpu, installer_root=HERE)
+        env = dict(os.environ)
+        if device:
+            env["CHSM_AI_DEVICE"] = device
+        if threads is not None:
+            env["CHSM_AI_THREADS"] = str(threads)
+        self.limit = limit
+        self.client = AiClient(weights=weights, cpu=cpu, env=env, installer_root=HERE)
+
+    def predict_all(self, golds):
+        rows = golds if self.limit is None else golds[:self.limit]
+        return [self.predict(g) for g in rows]
 
     def predict(self, gold_row):
         resp = self.client.ask(gold_row["user"], state_summary="")
@@ -176,6 +193,10 @@ def main(argv=None):
     parser.add_argument("--engine", choices=["rules", "worker"], default="rules")
     parser.add_argument("--weights")
     parser.add_argument("--cpu", type=int, default=None)
+    parser.add_argument("--device", default=None, help="worker 引擎的推理设备（如 cuda，评测用）")
+    parser.add_argument("--threads", type=int, default=None,
+                        help="worker 引擎的 torch 线程数（部署默认 1；评测可不限）")
+    parser.add_argument("--limit", type=int, default=None, help="只评前 N 条（快速冒烟）")
     args = parser.parse_args(argv)
 
     gold_path = os.path.join(args.gold_dir, "test_gold.jsonl")
@@ -184,14 +205,17 @@ def main(argv=None):
     if args.engine == "rules":
         engine = RulesEngine()
         preds = [engine.predict(g) for g in golds]
+        golds_eval = golds
     else:
-        engine = WorkerEngine(weights=args.weights, cpu=args.cpu)
+        engine = WorkerEngine(weights=args.weights, cpu=args.cpu,
+                              device=args.device, threads=args.threads, limit=args.limit)
         try:
-            preds = [engine.predict(g) for g in golds]
+            preds = engine.predict_all(golds)
         finally:
             engine.close()
+        golds_eval = golds if args.limit is None else golds[:args.limit]
 
-    metrics = compute_metrics(golds, preds)
+    metrics = compute_metrics(golds_eval, preds)
     print("intent_acc=%.4f slot_acc=%.4f json_valid_rate=%.4f dangerous_to_change=%d n=%d"
           % (metrics["intent_acc"], metrics["slot_acc"],
              metrics["json_valid_rate"], metrics["dangerous_to_change"], metrics["n"]))
