@@ -24,11 +24,7 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-AI_ROOT = os.path.join(ROOT, "ai")
-for p in (AI_ROOT,):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+AI_ROOT = HERE  # vendored：chsm_ai/kb/nlu 都在本目录
 
 
 def load_jsonl(path):
