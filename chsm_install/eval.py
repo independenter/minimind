@@ -131,12 +131,29 @@ class WorkerEngine(object):
         self.limit = limit
         self.client = AiClient(weights=weights, cpu=cpu, env=env, installer_root=HERE)
 
-    def predict_all(self, golds):
-        rows = golds if self.limit is None else golds[:self.limit]
-        return [self.predict(g) for g in rows]
+    def predict_all(self, golds, state_summary=""):
+        """逐条预测；每 50 条打印进度（条数/耗时/速率/ETA，带 flush），tail -f 可见。
 
-    def predict(self, gold_row):
-        resp = self.client.ask(gold_row["user"], state_summary="")
+        state_summary：system 提示里的设备状态摘要——训练时注入了随机状态，
+        评测必须传同分布的状态（空串是训练从未见过的输入，会整体拉低指标）。
+        """
+        import time
+        rows = golds if self.limit is None else golds[:self.limit]
+        preds = []
+        t0 = time.time()
+        total = len(rows)
+        for i, g in enumerate(rows, 1):
+            preds.append(self.predict(g, state_summary=state_summary))
+            if i % 50 == 0 or i == total:
+                elapsed = time.time() - t0
+                rate = i / elapsed if elapsed > 0 else 0
+                eta = (total - i) / rate if rate > 0 else 0
+                print("[eval] %d/%d elapsed=%.0fs rate=%.1f/s eta=%.0fs"
+                      % (i, total, elapsed, rate, eta), flush=True)
+        return preds
+
+    def predict(self, gold_row, state_summary=""):
+        resp = self.client.ask(gold_row["user"], state_summary=state_summary)
         return resp
 
     def close(self):
@@ -193,6 +210,8 @@ def main(argv=None):
     parser.add_argument("--threads", type=int, default=None,
                         help="worker 引擎的 torch 线程数（部署默认 1；评测可不限）")
     parser.add_argument("--limit", type=int, default=None, help="只评前 N 条（快速冒烟）")
+    parser.add_argument("--state", default="",
+                        help="system 提示的设备状态摘要（worker 引擎用；应传与训练同分布的状态）")
     args = parser.parse_args(argv)
 
     gold_path = os.path.join(args.gold_dir, "test_gold.jsonl")
@@ -206,7 +225,7 @@ def main(argv=None):
         engine = WorkerEngine(weights=args.weights, cpu=args.cpu,
                               device=args.device, threads=args.threads, limit=args.limit)
         try:
-            preds = engine.predict_all(golds)
+            preds = engine.predict_all(golds, state_summary=args.state)
         finally:
             engine.close()
         golds_eval = golds if args.limit is None else golds[:args.limit]

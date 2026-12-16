@@ -28,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---- 内联自 ai/chsm_ai/prompt.py（保持与打包侧模板逐字一致）----
 SYSTEM_PROMPT_TEMPLATE = (
-    "你是CHSM密码设备的安装助手，运行在离线设备终端上。"
+    "你是CHSM密码设备的安装助手「一休」（作者：一休），运行在离线设备终端上。"
     "你的唯一职责是把操作者的请求转换为下面两种 JSON 之一，"
     "不要输出任何其他内容，不要生成命令，不要解释：\n"
     '1) {{"type":"act","name":"<动作名>","args":{{...}}}} —— 请求执行一个动作\n'
@@ -78,20 +78,33 @@ def group_key(kind, name):
     return "%s:%s" % (kind, hashlib.md5(name.encode("utf-8")).hexdigest()[:12])
 
 
-def build_split_map(group_keys, test_ratio=0.10, val_ratio=0.05):
-    """把模板组按组名哈希排序后按比例分配，保证集合占比稳定（组数少时也成立）。"""
-    ordered = sorted(group_keys, key=lambda k: hashlib.md5(k.encode("utf-8")).hexdigest())
-    n = len(ordered)
-    n_test = max(1, int(n * test_ratio)) if n >= 10 else (1 if n else 0)
-    n_val = max(1, int(n * val_ratio)) if n >= 20 else (1 if n > 10 else 0)
+def build_split_map(group_families, test_ratio=0.12, val_ratio=0.08):
+    """分层切分：同一 family（动作/知识库条目）内的模板组按哈希排序后按比例分配。
+
+    教训（switch.model 事故）：按组独立随机切分会让小动作的模板整组落进测试集，
+    模型对该动作零训练信号。分层后每个 family 训练集必有覆盖。
+    family 成员 <4 时全部进训练集（切不出有意义的验证/测试）。
+    """
+    buckets = {}
+    for key, family in group_families:
+        buckets.setdefault(family, []).append(key)
     split_map = {}
-    for i, k in enumerate(ordered):
-        if i < n_test:
-            split_map[k] = "test"
-        elif i < n_test + n_val:
-            split_map[k] = "val"
-        else:
-            split_map[k] = "train"
+    for family, keys in buckets.items():
+        ordered = sorted(keys, key=lambda k: hashlib.md5(k.encode("utf-8")).hexdigest())
+        n = len(ordered)
+        if n < 4:
+            for k in ordered:
+                split_map[k] = "train"
+            continue
+        n_test = max(1, int(round(n * test_ratio)))
+        n_val = max(1, int(round(n * val_ratio)))
+        for i, k in enumerate(ordered):
+            if i < n_test:
+                split_map[k] = "test"
+            elif i < n_test + n_val:
+                split_map[k] = "val"
+            else:
+                split_map[k] = "train"
     return split_map
 
 
@@ -213,25 +226,36 @@ class Generator(object):
         self.split_map = build_split_map(self._enumerate_groups())
 
     def _enumerate_groups(self):
-        """枚举全部模板组 key（与 gen_* 的 group_key 一致）。"""
-        keys = []
+        """枚举全部模板组 key 及其 family（与 gen_* 的 group_key 一致）。
+
+        family 用于分层切分：同一动作的模板、同一知识库条目的别名必属同一 family，
+        保证训练集对每个动作/条目都有覆盖（switch.model 事故的回归修复）。
+        返回 [(group_key, family)]。
+        """
+        groups = []
         actions = self.para["actions"]
         for action in actions:
             templates = [t if isinstance(t, str) else t["text"] for t in actions[action]]
             for ti in range(len(templates)):
-                keys.append(group_key("act", "%s#%d" % (action, ti)))
+                groups.append((group_key("act", "%s#%d" % (action, ti)), "act:" + action))
         for topic in self.kb.get("topics", []):
-            if topic.get("aliases"):
-                keys.append(group_key("kb", topic["id"]))
+            if not topic.get("aliases"):
+                continue
+            if topic.get("phrasings"):
+                # 身份类等固定问法：整组一个 family，单成员 → 全进训练集（行为要求记忆）
+                groups.append((group_key("kb", topic["id"] + "#identity"), "kb-fixed:" + topic["id"]))
+            else:
+                for alias in topic["aliases"]:
+                    groups.append((group_key("kb", topic["id"] + "#" + alias), "kb:" + topic["id"]))
         for pattern in self.para.get("multiturn", []):
-            keys.append(group_key("mt", pattern["name"]))
+            groups.append((group_key("mt", pattern["name"]), "mt"))
         with open(os.path.join(HERE, "oos.txt"), "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#"):
                     text = line.rpartition("\t")[0].strip()
-                    keys.append(group_key("oos", text))
-        return keys
+                    groups.append((group_key("oos", text), "oos"))
+        return groups
 
     # ---- 单轮动作样本 ----
 
@@ -290,24 +314,32 @@ class Generator(object):
         per_topic = max(1, quota // max(1, len(topics)))
         count = 0
         for ti, topic in enumerate(topics):
-            gkey = group_key("kb", topic["id"])
-            split = self.split_map[gkey]
             aliases = topic.get("aliases", [])
-            variants = []
-            for q in aliases:
-                for tmpl in self.KB_QUESTION_TEMPLATES:
-                    variants.append(tmpl.format(q=q))
-            self.rng.shuffle(variants)
-            made = 0
-            i = 0
-            while made < per_topic and i < len(variants) * 8:
-                text = variants[i % len(variants)]
-                text = _perturb(text, self.rng, self.para)
-                gold = {"type": "kb", "id": topic["id"]}
-                self._add(split, gkey, text, gold, kind="kb", dangerous=False)
-                made += 1
-                i += 1
-                count += 1
+            # phrasings 字段：整组进训练集（身份类等固定行为要求记忆），不做问法包装
+            if topic.get("phrasings"):
+                gkey = group_key("kb", topic["id"] + "#identity")
+                split = self.split_map[gkey]
+                for q in topic["phrasings"]:
+                    text = _perturb(q, self.rng, self.para)
+                    gold = {"type": "kb", "id": topic["id"]}
+                    self._add(split, gkey, text, gold, kind="kb", dangerous=False)
+                    count += 1
+                continue
+            # 别名级切分：每个别名一组（问法模板跨条目共享，考的是别名→条目的映射泛化）
+            for ai, alias in enumerate(aliases):
+                gkey = group_key("kb", topic["id"] + "#" + alias)
+                split = self.split_map[gkey]
+                variants = [tmpl.format(q=alias) for tmpl in self.KB_QUESTION_TEMPLATES]
+                self.rng.shuffle(variants)
+                made = 0
+                i = 0
+                while made < per_topic and i < len(variants) * 8:
+                    text = _perturb(variants[i % len(variants)], self.rng, self.para)
+                    gold = {"type": "kb", "id": topic["id"]}
+                    self._add(split, gkey, text, gold, kind="kb", dangerous=False)
+                    made += 1
+                    i += 1
+                    count += 1
         return count
 
     # ---- 多轮样本 ----

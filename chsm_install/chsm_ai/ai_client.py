@@ -46,7 +46,11 @@ class AiClient(object):
         if self.proc is not None and self.proc.poll() is None:
             return True
         env = dict(self.env or os.environ)
-        env.setdefault("PYTHONPATH", self.installer_root or "")
+        # PYTHONPATH 追加而不是 setdefault：现场环境常已占用该变量（如 conda），
+        # setdefault 会导致 worker 找不到 chsm_ai 模块而秒退
+        pp = env.get("PYTHONPATH", "")
+        if self.installer_root and self.installer_root not in pp.split(os.pathsep):
+            env["PYTHONPATH"] = self.installer_root + (os.pathsep + pp if pp else "")
         if self.weights:
             env["CHSM_AI_WEIGHTS"] = self.weights
         self.proc = subprocess.Popen(

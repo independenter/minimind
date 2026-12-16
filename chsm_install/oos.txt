@@ -4,8 +4,6 @@
 今天天气怎么样	chitchat
 写一首关于秋天的诗	chitchat
 讲个笑话	chitchat
-你叫什么名字	chitchat
-你是什么模型	chitchat
 1+1等于几	chitchat
 地球到月球的距离	chitchat
 介绍下秦始皇	chitchat
