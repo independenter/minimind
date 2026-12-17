@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 # 说法库：动作模板 + 槽位取值池 + 扰动规则。
 # 模板中的 {slot} 由 slots 池填充；同一模板只在 train/val/test 之一出现（按模板名分组切分）。
+# 第五轮扩写：每动作 25~55 种模板，覆盖命令/疑问/口语/简写/中英混写等句式结构，
+# 目标是让模型学会从"语义"判意图而不是记模板。
 version: 1
 
 # 槽位取值池
@@ -12,7 +14,7 @@ slots:
   model: ["FLK-CSPM-G3200-KU", "FLK-CSPM-G3000-HU", "FLK-QCSPM-G3000-HU", "FLK-XC-CDE-CSPM",
           "FLK-CSPM-G3100-HU", "FLK-CSPM-G3050-HU"]
   model_short: ["g3200", "G3200-KU", "g3000", "xc-cde", "g3100", "g3050", "qcspm"]
-  what: [layers, actions, kb, models, cards]
+  what: [layers, actions, kb, models, cards, all]
   target: [hardware, cluster, disk, all]
   backup_what: [db, vsm, minio, cert, all]
   package: ["chsm-V05R26C02-arm.tar.gz", "/root/chsm-V05R26C02-arm", "chsm-V05R26C02-x86.tar.gz",
@@ -25,7 +27,7 @@ slots:
   minutes: ["5", "10", "30", "60", "120", "15", "20", "45", "90", "240"]
   confirm_value: ["y", "yes", "确认", "reinstall", "ok", "好的", "确认执行", "yes，继续"]
 
-# 动作说法模板。多槽位模板的占位符全组合 + 采样由 gen.py 控制。
+# 动作说法模板（第五轮扩写版）
 actions:
   status:
     - "看看当前状态"
@@ -45,6 +47,24 @@ actions:
     - "给我个设备概览"
     - "看一下机器状态"
     - "产品信息"
+    - "status"
+    - "现在啥版本"
+    - "机器上是什么系统"
+    - "报告一下当前状态"
+    - "这台设备什么情况"
+    - "设备状态怎么样"
+    - "看看装没装"
+    - "现在这个环境是什么版本"
+    - "已安装的产品信息"
+    - "show status"
+    - "设备概况"
+    - "当前的安装状态"
+    - "帮我看看现在装了什么"
+    - "版本信息"
+    - "机器当前状态"
+    - "产品版本查一下"
+    - "安装的哪个版本的chsm"
+    - "这台机器装好了吗"
 
   help:
     - "你会干什么"
@@ -54,6 +74,23 @@ actions:
     - "你怎么用"
     - "帮助"
     - "支持哪些操作"
+    - "help"
+    - "你都会些什么"
+    - "你的功能列表"
+    - "能干点什么"
+    - "说明一下你的用途"
+    - "这里能做什么操作"
+    - "你能提供什么帮助"
+    - "功能说明"
+    - "操作指引"
+    - "怎么使用你"
+    - "都能做什么"
+    - "支持的命令有哪些"
+    - "帮我列一下功能"
+    - "你的用途是什么"
+    - "问一下你都能干嘛"
+    - "用法说明"
+    - " capabilities"
 
   list:
     - "列出{what}"
@@ -61,6 +98,15 @@ actions:
     - "看一下{what}清单"
     - "list {what}"
     - "显示{what}"
+    - "把{what}列出来"
+    - "{what}都有什么"
+    - "查看{what}"
+    - "给我看看{what}"
+    - "{what}列表"
+    - "所有的{what}"
+    - "枚举{what}"
+    - "罗列一下{what}"
+    - "看看都有哪些{what}"
 
   check:
     - "检查{target}"
@@ -68,6 +114,13 @@ actions:
     - "{target}检查"
     - "看看{target}情况"
     - "检测{target}"
+    - "{target}状态检测"
+    - "做一次{target}检查"
+    - "检查下{target}"
+    - "{target}有没有问题"
+    - "verify {target}"
+    - "检查一遍{target}"
+    - "{target}健康检查"
 
   install.start:
     - "帮我安装{package}"
@@ -84,6 +137,12 @@ actions:
     - "新机器安装{package}"
     - "装机：{package}"
     - "安装到{index}号机"
+    - "install {package}"
+    - "全新部署{package}"
+    - "执行全量安装{package}"
+    - "用{package}装一台新的"
+    - "这个包{package}帮我装上"
+    - "机器初始化安装{model}"
 
   upgrade.plan:
     - "帮我把{layer}升到{version}"
@@ -96,7 +155,7 @@ actions:
     - "出个{layer}升级方案"
     - "{layer}能原地升级吗"
     - "对比一下{layer}的差异"
-    - "产品层有新版本吗"
+    - "product层有新版本吗"
     - "检查产品升级"
     - "产品层升级预览"
     - "看看product层的差异"
@@ -104,6 +163,13 @@ actions:
     - "评估一下{layer}升级"
     - "{layer}的新版本差异"
     - "帮我对比{layer}新旧版本"
+    - "升级前看看差异"
+    - "{layer}升级预演"
+    - "计划一下{layer}升级"
+    - "出一下{layer}的升级计划"
+    - "预览{layer}升级步骤"
+    - "{layer}能升级到{version}吗"
+    - "查一下{layer}升级差异"
 
   upgrade.apply:
     - "按计划升级"
@@ -122,14 +188,22 @@ actions:
     - "开始吧"
     - "升级走起"
     - "apply"
+    - "apply upgrade"
+    - "run upgrade"
+    - "升级执行"
+    - "确认按计划升级"
+    - "好的，开始升级"
 
   upgrade.auto:
     - "自动升级{layer}"
     - "一路升到{version_bare}"
     - "别问了，直接升级{layer}"
     - "全自动升级"
+    - "直接升级"
     - "一路yes升完"
     - "不用确认直接升到{version_bare}"
+    - "全自动升到{version_bare}"
+    - "auto upgrade {layer}"
 
   rollback:
     - "回滚"
@@ -143,14 +217,22 @@ actions:
     - "把刚才的升级撤了"
     - "恢复原版本"
     - "undo 升级"
+    - "rollback"
+    - "回滚{layer}到之前版本"
+    - "撤销这次升级"
+    - "升级不成功，退回去"
 
   switch.model:
     - "把型号换成{model}"
     - "切换到{model}"
     - "改型号为{model}"
     - "机器要改成{model}"
-    - "型号改为{model}"
-    - "换成{model_short}这个型号"
+    - "switch to {model}"
+    - "换型号{model}"
+    - "型号设为{model}"
+    - "设备改成{model}型号"
+    - "把设备型号调整为{model}"
+    - "型号变更：{model}"
 
   reinstall:
     - "整机重装"
@@ -161,7 +243,9 @@ actions:
     - "整机重新部署 型号{model}"
     - "重装为{model}"
     - "整台重做 型号{model}"
-    - '重装'
+    - "整机重装 型号{model}"
+    - "重装这台设备"
+    - "保底手段重装"
 
   backup:
     - "先备份{backup_what}"
@@ -173,6 +257,8 @@ actions:
     - "做一次{backup_what}备份"
     - "备份{backup_what}数据"
     - "data backup"
+    - "备一下数据"
+    - "把{backup_what}先备出来"
 
   restore:
     - "从{backup_dir}恢复"
@@ -181,6 +267,8 @@ actions:
     - "用{backup_dir}里的备份恢复"
     - "恢复{backup_dir}"
     - "用备份恢复数据"
+    - "restore from {backup_dir}"
+    - "数据恢复"
 
   collect.logs:
     - "收集最近{minutes}分钟的日志"
@@ -192,14 +280,18 @@ actions:
     - "导出最近{minutes}分钟日志"
     - "日志收集，最近{minutes}分钟"
     - "帮我打日志包"
+    - "collect logs"
+    - "把日志打包给我"
 
   confirm:
     - "{confirm_value}"
     - "确认{confirm_value}"
     - "是{confirm_value}"
     - "ok，{confirm_value}"
-    - "{confirm_value}"
-    - "对的 {confirm_value}"
+    - "对，{confirm_value}"
+    - "好的，{confirm_value}"
+    - "是的{confirm_value}"
+    - "行，{confirm_value}"
 
   cancel:
     - "取消"
@@ -207,24 +299,41 @@ actions:
     - "不升了"
     - "先不弄了"
     - "cancel"
+    - "别升了"
+    - "先别升"
+    - "取消升级"
+    - "这次升级取消掉"
+    - "升级先停一下"
+    - "不要升了"
+    - "先停一下"
+    - "暂停操作"
+    - "不搞了"
 
   back:
     - "返回"
     - "上一步"
     - "回去"
     - "back"
+    - "退回上一步"
+    - "返回上一层"
+    - "回退一下"
 
   select:
     - "选{index}"
     - "第{index}个"
     - "{index}"
     - "就要第{index}个"
+    - "select {index}"
+    - "选择{index}"
 
   reboot:
     - "重启设备"
     - "重启机器"
     - "reboot"
     - "重启一下服务器"
+    - "重启系统"
+    - "设备重启"
+    - "把机器重启了"
 
   quit:
     - "退出"
@@ -232,6 +341,9 @@ actions:
     - "q"
     - "exit"
     - "退出安装器"
+    - "退出程序"
+    - "bye"
+    - "结束退出"
 
 # 多轮对话模式：context 里的 assistant 输出为真实 gold JSON；最后一条 user 为本轮预测目标
 multiturn:

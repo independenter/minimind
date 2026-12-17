@@ -71,12 +71,14 @@ topics:
 
   # ================= 流程 =================
   - id: proc.fullinstall
-    aliases: ["怎么全量安装", "全新安装", "安装步骤", "install"]
+    aliases: ["怎么全量安装", "全新安装", "安装步骤", "install", "全新安装怎么处理", "怎么处理全新安装",
+              "全量安装流程", "全新安装怎么做", "怎么安装"]
     answer: "全量安装：解压全量包 → ./install.sh --ip <IP> <型号>（或在 AI 安装器里说'帮我装 C02'）。要求 root、空机器或已卸载的机器。安装含 k3s、数据库、中间件和产品，约 20-40 分钟。"
     related: ["concept.fullpackage", "safety.reinstall_confirm"]
 
   - id: proc.upgrade
-    aliases: ["怎么升级", "升级步骤", "升级到C02", "C01升C02"]
+    aliases: ["怎么升级", "升级步骤", "升级到C02", "C01升C02", "讲讲升级", "升级怎么弄",
+              "分层升级流程", "升级流程", "怎么分层升级"]
     answer: "分层升级：把层升级包放到 AI 安装器包的 layers/ 或用 --layer-package 指定 → plan 看差异计划 → upgrade 执行。全程备份（数据库、配置、镜像 tag），失败自动停步并提示回滚。"
     related: ["proc.plan", "proc.rollback"]
 
@@ -177,7 +179,7 @@ topics:
 
   # ================= 拒绝与边界 =================
   - id: safety.model_boundary
-    aliases: ["模型能干什么", "AI边界", "你能做什么"]
+    aliases: ["模型边界", "AI边界", "模型的职责范围", "你的能力边界"]
     answer: "我只负责理解你的指令并转成受控动作：所有命令由安装器生成与执行，我不能生成命令，也不能跳过任何校验。"
     related: ["safety.refuse"]
 

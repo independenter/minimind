@@ -18,7 +18,7 @@ actions:
   - name: list
     risk: readonly
     args:
-      what: {type: enum, values: [layers, actions, kb, models, cards], required: false}
+      what: {type: enum, values: [layers, actions, kb, models, cards, all], required: false}
 
   - name: check
     risk: readonly
