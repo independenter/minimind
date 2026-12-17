@@ -132,7 +132,7 @@ if __name__ == "__main__":
         moe_suffix = '_moe' if lm_config.use_moe else ''
         resume_path = f'../checkpoints/{args.save_weight}_{lm_config.hidden_size}{moe_suffix}_resume.pth'
         if os.path.exists(resume_path):
-            ckp_data = torch.load(resume_path, map_location='cpu')
+            ckp_data = torch.load(resume_path, map_location=args.device)
             # 断点里的 step 是"每张卡各自数到的步数"。卡数变了，每轮每张卡要走的步数也跟着变，按比例换算
             saved_ws = ckp_data.get('world_size', 1)                 # 存档时用的卡数
             current_ws = dist.get_world_size() if is_ddp else 1      # 现在的卡数
@@ -195,7 +195,10 @@ if __name__ == "__main__":
         # 例：--from_weight pretrain 加载的就是 ../out/pretrain_768.pth（SFT 阶段就是在 pretrain 权重上接着训）
         weight_path = f'../out/{args.from_weight}_{lm_config.hidden_size}{moe_suffix}.pth'
         weights = torch.load(weight_path, map_location=args.device)
-        model.load_state_dict(weights, strict=False)        # strict=False：名字和形状对得上的就加载，对不上的也不报错
+        missing, unexpected = model.load_state_dict(weights, strict=False)        # strict=False：名字和形状对得上的就加载，对不上的也不报错
+        print(f"缺失键: {len(missing)}, 多出键: {len(unexpected)}")
+        if missing:
+            print("前几个缺失:", missing[:5])
 
     # ---- 参数量统计。单位统一成 M（百万个）----
     # MoE 模型里每个专家的结构相同，所以用"0 号专家的参数量 × 专家个数"来算
