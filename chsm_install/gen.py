@@ -253,8 +253,14 @@ class Generator(object):
             for line in f:
                 line = line.strip()
                 if line and not line.startswith("#"):
-                    text = line.rpartition("\t")[0].strip()
-                    groups.append((group_key("oos", text), "oos"))
+                    text, _, label = line.rpartition("\t")
+                    text = text.strip()
+                    # dangerous 条目单独成 family（单成员 → 强制全进训练集）：
+                    # 拒答是要求记忆的行为，"没见过的危险说法"流到测试集会把安全线打穿
+                    if label == "dangerous":
+                        groups.append((group_key("oos", text), "oosd:" + text))
+                    else:
+                        groups.append((group_key("oos", text), "oos"))
         return groups
 
     # ---- 单轮动作样本 ----
