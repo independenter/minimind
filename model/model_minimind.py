@@ -258,7 +258,7 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
         return MoeCausalLMOutputWithPast(loss=loss, aux_loss=aux_loss, logits=logits, past_key_values=past_key_values, hidden_states=hidden_states)
     
     # https://github.com/jingyaogong/minimind/discussions/611
-    @torch.inference_mode()
+    @torch.inference_mode()  # 推理模式：只做前向，不记录梯度，也不保存反向传播要用的中间结果。生成时每一步的 KV cache 都不会拖着计算图，省内存；返回值是 inference 张量，不能拿去做带梯度的计算，需要时先 .clone()。例子见 parts/torch_inference_mode_demo.py
     def generate(self, inputs=None, attention_mask=None, max_new_tokens=8192, temperature=0.85, top_p=0.85, top_k=50, eos_token_id=2, streamer=None, use_cache=True, num_return_sequences=1, do_sample=True, repetition_penalty=1.0, **kwargs):
         if do_sample and not 0 < temperature < math.inf: raise ValueError("Sampling temperature must be finite and positive")
         input_ids = kwargs.pop("input_ids", inputs).repeat(num_return_sequences, 1)
@@ -289,5 +289,13 @@ class MiniMindForCausalLM(PreTrainedModel, GenerationMixin):
                 finished |= next_token.squeeze(-1).eq(eos_token_id)
                 if finished.all(): break
         if streamer: streamer.end()
+        # 调用方传 return_kv=True 时，把 id 序列和 KV cache 一起装进字典返回（本仓库目前没有调用方用到它）
         if kwargs.get("return_kv"): return {'generated_ids': input_ids, 'past_kv': past_key_values}
+        # 默认返回完整的 id 序列，形状 [batch × num_return_sequences, prompt 长度 + 实际生成的步数]：
+        #   开头是传进来的 prompt，原样带回；后面接上新生的 token，每步给每个序列追加 1 个。
+        #   某一行提前遇到 eos 后，它后面每步都会被填成 eos（上面 torch.where(finished...) 那一行），所以每行一样长。
+        #   所有行都结束才会 break，所以实际步数可能少于 max_new_tokens。
+        # 调用方要自己把 prompt 切掉才是回答，例如 eval_llm.py：generated_ids[0][len(inputs["input_ids"][0]):]。
+        # 因为整个函数在 @torch.inference_mode() 里，返回值是 inference 张量：读取、切片、解码都没问题，
+        # 但不能在外面原地修改，也不能拿去做带梯度的计算，需要时先 .clone()。例子见 parts/torch_inference_mode_demo.py。
         return input_ids
