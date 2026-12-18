@@ -6,6 +6,19 @@ version: 1
 topics:
 
   # ================= 概念 =================
+  - id: concept.greeting
+    aliases: ["你好", "在吗", "hi", "hello", "嗨"]
+    phrasings:
+      - "你好"
+      - "在吗"
+      - "hi"
+      - "hello"
+      - "嗨"
+      - "你好呀"
+      - "有人在吗"
+    answer: "你好！我是 CHSM 密码设备的安装助手「一休」（作者：一休）。直接说你的需求即可，例如：看看当前状态、帮我把产品升到 C02、整机重装是什么。"
+    related: ["safety.model_boundary", "concept.identity"]
+
   - id: concept.identity
     aliases: ["你叫什么名字", "你是谁", "你是什么模型", "作者是谁", "谁开发的", "你的名字", "介绍一下你自己"]
     phrasings:
